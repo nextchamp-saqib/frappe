@@ -2,6 +2,8 @@
 // (flow_tui/client/state.py is the reference): replay and live share one code
 // path, durable entries rebuild everything, deltas are presentation-only.
 
+import { markRaw, toRaw } from "vue"
+
 import { __ } from "./translate.js"
 
 export const EFFORTS = ["default", "off", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -74,6 +76,11 @@ export function initialConversation() {
 		steering: [],
 		// seqs of the messages steered into a run already under way: each joins that run's turn
 		steeredSeqs: [],
+		// the run each message that began a run began, by its seq: a host may mark a run's message
+		runOf: {},
+		approvalWaits: {}, // first call id of each batch → seconds waiting for an answer
+		endedRunOf: {}, // an ending's seq → the run it ended
+		startedRun: null,
 		// where the current run's entries begin in `entries`
 		runStart: 0,
 		// Ordered, presentation-only assistant blocks accumulated from streaming
@@ -156,7 +163,9 @@ export function suggestedReplies(conversation) {
 	if (conversation.running || conversation.pendingApproval || conversation.sending?.length) return null
 	const entries = conversation.entries ?? []
 	for (let i = entries.length - 1; i >= 0 && entries[i].type !== "user_message"; i--) {
-		const { type, seq, replies, multi_select } = entries[i]
+		const { type, seq, replies, multi_select, details } = entries[i]
+		// a tool of the app's own may offer them too
+		if (type === "tool_result" && details?.replies?.length) return { key: `r:${seq}`, replies: details.replies, multiSelect: false }
 		if (type === "replies_suggested") return { key: `r:${seq}`, replies, multiSelect: !!multi_select }
 	}
 	return null
@@ -164,6 +173,12 @@ export function suggestedReplies(conversation) {
 
 function foldEvent(s, e) {
 	if (typeof e.seq === "number") s.latestSeq = Math.max(s.latestSeq, e.seq)
+	// A batch waits once, even if it holds several calls. Cancellation can answer it without a new run.
+	if (s.pendingApproval && (e.type === "run_started" || e.type === "tool_result")) {
+		const id = s.pendingApproval.calls[0]?.id
+		const wait = s.approvalWaits[id]
+		if (wait && !wait.end && (e.type === "run_started" || e.tool_call_id === id)) wait.end = e.ts
+	}
 	switch (e.type) {
 		case "run_started":
 			s.running = true
@@ -172,6 +187,7 @@ function foldEvent(s, e) {
 			s.partial = []
 			s.pendingApproval = null // a new run consumes the batch (resume) — same as the server reducer
 			s.runStart = s.entries.length
+			s.startedRun = e.run_id ?? null
 			break
 		case "user_message":
 		case "assistant_message":
@@ -182,6 +198,7 @@ function foldEvent(s, e) {
 				s.sending.shift()
 				// a run logs its own message first; one it takes after other rows was steered in
 				if (s.running && s.entries.length > s.runStart) s.steeredSeqs.push(e.seq)
+				else if (e.seq != null && s.startedRun) s.runOf[e.seq] = s.startedRun
 			}
 			if (e.type === "assistant_message") {
 				s.partial = []
@@ -194,29 +211,33 @@ function foldEvent(s, e) {
 				const calls = s.pendingApproval.calls.filter((c) => c.id !== e.tool_call_id)
 				s.pendingApproval = calls.length ? { ...s.pendingApproval, calls } : null
 			}
-			s.entries.push(e)
+			s.entries.push(markRaw(e))
 			break
 		case "replies_suggested":
-			s.entries.push(e)
+		case "memory_lost":
+			s.entries.push(markRaw(e))
 			break
 		case "compaction":
-			s.entries.push(e)
+			s.entries.push(markRaw(e))
 			// The compacted summary has a different context size. Until the next
 			// provider report arrives, the old pre-compaction count is invalid.
 			s.contextTokens = 0
 			break
 		case "approval_required":
 			s.pendingApproval = { seq: e.seq, calls: e.calls, answers: {} }
+			if (e.calls.length && Number.isFinite(e.ts)) s.approvalWaits[e.calls[0].id] = { start: e.ts }
 			break
 		case "run_ended":
+			if (e.seq != null && s.startedRun) s.endedRunOf[e.seq] = s.startedRun // so a host can say how this run ended
 			s.running = false
+			s.startedRun = null
 			s.liveLabel = null
 			s.partial = []
 			s.compacting = false // a compaction never outlives its run, even one whose end went unseen
 			if (e.reason !== "paused") s.pendingApproval = null // a pause outlives its run
 			// abnormal endings leave a durable marker in the transcript flow
 			if (["aborted", "max_turns", "budget", "length", "denied"].includes(e.reason))
-				s.entries.push(e)
+				s.entries.push(markRaw(e))
 			// a sub-agent never outlives its session's run, not even one a crash cut off
 			for (const child of Object.values(s.subagents ?? {}))
 				Object.assign(child, { running: false, liveLabel: null, partial: [] })
@@ -240,7 +261,7 @@ function foldEvent(s, e) {
 			// A failed tool announcement must not survive as a ghost step. Preserve
 			// any text/thinking preview until the terminal run_ended event clears it.
 			s.partial = s.partial.filter((block) => block.type !== "tool_call")
-			s.entries.push(e) // rendered in place, and it survives a reload
+			s.entries.push(markRaw(e)) // rendered in place, and it survives a reload
 			break
 		case "rewind":
 			// Entries before the target may be retracted; a full replay is the
@@ -332,6 +353,11 @@ export function liveLabelText(label) {
 			"Compacting context": __("Compacting context"),
 		}[label] ?? label
 	)
+}
+
+// the icon of a status line that says a live label; a thought's is its own (`ThoughtIcon`)
+export function liveLabelIcon(label) {
+	return { Retrying: "lucide-rotate-cw", "Compacting context": "lucide-archive" }[label] ?? "lucide-list-tree"
 }
 
 const END_NOTICES = {
@@ -560,12 +586,16 @@ function deriveTurns(entries, steeredSeqs = []) {
 	const turns = new Map()
 	const turnByEntry = new Map()
 	let current = null
+	let run = null // the turns of one run settle together
 
 	for (const [index, entry] of entries.entries()) {
-		// a steered message joins the turn it was steered into: one fold, one copy row
-		if (entry.type === "user_message" && !(current && steeredSeqs.includes(entry.seq))) {
+		// a message steered into a run starts a turn of its own there: it and the reply before it stay in
+		// sight, and only the steps on either side fold
+		if (entry.type === "user_message") {
+			if (!(current && steeredSeqs.includes(entry.seq))) run = entry.seq ?? index
 			current = {
 				key: `turn:${entry.seq ?? index}`,
+				run,
 				hasUser: true,
 				startedAt: Number.isFinite(entry.ts) ? entry.ts : null,
 				endedAt: Number.isFinite(entry.ts) ? entry.ts : null,
@@ -577,8 +607,10 @@ function deriveTurns(entries, steeredSeqs = []) {
 			// Preserve copy/timestamp behavior for legacy or synthetic transcripts
 			// that contain assistant output without a user boundary. These are never
 			// folded because their start time is ambiguous.
+			run = entry.seq ?? index
 			current = {
 				key: `turn:implicit:${entry.seq ?? index}`,
+				run,
 				hasUser: false,
 				startedAt: Number.isFinite(entry.ts) ? entry.ts : null,
 				endedAt: Number.isFinite(entry.ts) ? entry.ts : null,
@@ -594,7 +626,9 @@ function deriveTurns(entries, steeredSeqs = []) {
 		if (Number.isFinite(entry.ts) && !["compaction", "replies_suggested"].includes(entry.type)) {
 			current.endedAt = current.endedAt == null ? entry.ts : Math.max(current.endedAt, entry.ts)
 		}
-		if (entry.type === "run_ended" && entry.reason === "aborted") current.interrupted = true
+		if (entry.type === "run_ended" && entry.reason === "aborted") {
+			current.interrupted = true
+		}
 		// a user-terminated turn (abort/deny) has no response: its last text folds with the work
 		if (entry.type === "run_ended" && ["aborted", "denied"].includes(entry.reason)) current.stopped = true
 	}
@@ -640,12 +674,17 @@ function foldLabel(turn) {
 }
 
 // Folds durable entries and the streaming preview into renderable items:
-//   {kind: "user", entry, turnKey?, steered?}
+//   {kind: "user", entry}
 //   {kind: "text", block, entry?, provisional?}
 //   {kind: "thinking", block, entry?, live?}
 //   {kind: "group", steps: [{call, result, aborted, streaming} | {thought, id, live?}]}
 //   {kind: "turn-fold", turnKey, label, expanded}
 //   {kind: "turn-files", turnKey, files: [{path, added, removed}]}
+//   {kind: "thing", id, thing, older} a thing of the host's: one a tool result carries as `details.thing`,
+//                              or one of `things`, before the first message sent after it came up
+//                              `older`: it is drawn again further down, where it is live
+//   {kind: "line", source}     a message the host's own work sent, not the user, or what a tool result
+//                              carries as `details.source`: one line under the reply instead of a step
 //   {kind: "compaction", entry}
 //   {kind: "error", error}
 // Every item carries a stable `key` (derived from seq / call id) so v-for
@@ -654,13 +693,49 @@ function foldLabel(turn) {
 // Thinking never splits a group: a thought adjacent to tool calls becomes a
 // {thought} row inside the group, and stands alone only when no tools surround
 // it (a pure thinking + text turn).
-export function buildItems(conversation, expandedTurnKeys = new Set(), openPanels = new Set()) {
+// `drawsThing` and `sourceHidden` are the host's: a thing it cannot draw leaves its call an ordinary step, and a
+// source it hides leaves no line. `arrange(items, context)` lets a host place cards and folds itself.
+export function buildItems(conversation, expandedTurnKeys = new Set(), openPanels = new Set(), { asks = true, things = null, drawsThing = null, sourceHidden = null, arrange = null } = {}) {
+	// the entries are only ever pushed: the build reads them as they are, and the one read of their length is what the thread watches
+	void conversation.entries.length
+	conversation = { ...conversation, entries: toRaw(conversation.entries) }
 	const items = []
+	const shown = new Set()
+	const newest = new Map() // a thing's name → the seq of the result that drew it last
+	if (things)
+		for (const entry of conversation.entries) {
+			const thing = entry.details?.thing
+			if (!thing?.name) continue
+			if (drawsThing?.(thing) !== false) shown.add(thing.name)
+			newest.set(thing.name, entry.seq)
+			if (thing.replaces) newest.set(thing.replaces, entry.seq)
+		}
+	// the words of one that is the user's `message` on its way: gone once the thread has that message
+	const arrived = new Set((things ?? []).filter((thing) => thing.message && conversation.entries.some((entry) =>
+		entry.type === "user_message" && entry.ts >= thing.at && userText(entry) === thing.message)))
+	const placed = (things ?? []).filter((thing) => !shown.has(thing.name) && !arrived.has(thing)).sort((a, b) => a.at - b.at)
+	// a thing of the host's that a later one replaced (`replaces`, by name) is an older version of it
+	const supplanted = new Set((things ?? []).map((thing) => thing.replaces).filter(Boolean))
+	const thingItem = (thing) => ({ kind: "thing", key: `thing:${thing.name}`, turnKey: null, id: `thing:${thing.name}`, thing, older: supplanted.has(thing.name) })
+	// calls drawn as what they brought, a thing or the replies under the turn, and not as a step
+	const drawnCalls = new Set()
+	for (const entry of conversation.entries) {
+		const { thing, replies, source, asked } = entry.details ?? {}
+		const drawsIt = things && thing?.name && drawsThing?.(thing) !== false
+		if (drawsIt || replies?.length || (source?.line && asked === undefined && !sourceHidden?.(source))) drawnCalls.add(entry.tool_call_id)
+	}
 	const stepsById = new Map()
 	const pending = conversation.pendingApproval
 	const pendingIds = new Set(pending?.calls.map((c) => c.id) ?? [])
+	const askedResults = new Map()
+	for (const entry of conversation.entries) {
+		if (entry.type === "tool_result" && entry.details?.asked !== undefined) askedResults.set(entry.tool_call_id, entry)
+	}
+	const askedIds = new Set(asks ? askedResults.keys() : [])
 	const { turns, turnByEntry, latestTurnKey } = deriveTurns(conversation.entries, conversation.steeredSeqs)
 	let currentTurnKey = null
+	const unseen = new Set() // the turns whose first line the host says elsewhere (`sourceHidden`)
+	const linesByTurn = new Map()
 	let bufferedThoughts = []
 	// a thought or text has no wire id, so its turn and ordinal name it across the preview's durable swap
 	let thoughtCount = 0
@@ -692,6 +767,8 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 		// is the newest streamed block. Any block after it (a tool call, text) means
 		// that thought ended: it settles to "Thought" and the status line takes over.
 		const lastLiveIdx = provisional ? blocks.length - 1 : -1
+		// the words that lead to an ask stay in sight when the turn folds
+		const holdsAsk = !provisional && blocks.some((b) => b.type === "tool_call" && askedIds.has(b.id))
 		for (const [blockIdx, block] of blocks.entries()) {
 			// a provider that omits its thinking (Anthropic) still sends the block: nothing to show
 			if (block.type === "thinking" && !block.thinking && !block.redacted) continue
@@ -705,7 +782,7 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 			if (block.type === "text" && block.text.trim()) {
 				flushThoughts()
 				textCount++
-				items.push({ kind: "text", key, turnKey: currentTurnKey, block, entry, provisional })
+				items.push({ kind: "text", key, turnKey: currentTurnKey, block, entry, provisional, keep: holdsAsk })
 			} else if (block.type === "thinking") {
 				const last = items[items.length - 1]
 				if (last?.kind === "group")
@@ -721,7 +798,7 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 				}
 			} else if (block.type === "tool_call") {
 				if (provisional && block.arguments == null) continue
-				if (block.name === SUGGEST_REPLIES) continue
+				if (block.name === SUGGEST_REPLIES || drawnCalls.has(block.id)) continue
 				if (pendingIds.has(block.id) || stepsById.has(block.id)) continue
 				const group = currentGroup(block.id)
 				for (const thought of bufferedThoughts) group.steps.push({ thought: thought.block, id: thought.key })
@@ -739,25 +816,71 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 				group.steps.push(step)
 			}
 		}
+		if (!holdsAsk) return
+		flushThoughts()
+		for (const block of blocks) {
+			if (block.type !== "tool_call" || !askedIds.has(block.id)) continue
+			items.push(askItem(block.id, block.name, block.arguments))
+		}
+	}
+
+	const askItem = (id, name, args) => {
+		const result = askedResults.get(id)
+		return {
+			kind: "ask",
+			key: `ask:${id}`,
+			turnKey: currentTurnKey,
+			id,
+			name,
+			result: result.content,
+			args: args ?? {},
+			answer: result.details.user_answer ?? "Approve",
+			asked: result.details.asked,
+			card: result.details.card ?? null,
+			// the step was answered but refused when it ran: its receipt must not say it was done
+			failed: result?.is_error === true,
+		}
 	}
 
 	for (const entry of conversation.entries) {
-		// a message that joins the turn before it was steered into that turn's run
-		const steered = entry.type === "user_message" && turnByEntry.get(entry) === currentTurnKey
 		currentTurnKey = turnByEntry.get(entry) ?? currentTurnKey
 		if (entry.type === "user_message") {
 			flushThoughts()
-			const key = `u:${entry.seq}`
-			items.push(steered ? { kind: "user", key, turnKey: currentTurnKey, steered, entry } : { kind: "user", key, entry })
+			while (placed.length && placed[0].at <= entry.ts) items.push(thingItem(placed.shift()))
+			if (entry.source?.line) {
+				// the host took a run up again that broke off: its line says so, without the failure
+				if (entry.source.kind === "resume") while (["error", "notice"].includes(items.at(-1)?.kind)) items.pop()
+				// the words written for an agent are the whole message's: a line from `also` has none of its own
+				const further = (entry.source.also ?? []).map(({ text, more, ...source }, at) => ({ key: `u:${entry.seq}:${at + 1}`, source }))
+				const shown = [{ key: `u:${entry.seq}`, source: entry.source }, ...further].filter(({ source }) => source.line && !sourceHidden?.(source))
+				if (!shown.length) unseen.add(currentTurnKey)
+				for (const { key, source } of shown) items.push({ kind: "line", key, turnKey: currentTurnKey, source, ts: entry.ts, forAgent: isForAgent(source) })
+				continue
+			}
+			items.push({ kind: "user", key: `u:${entry.seq}`, entry })
 		} else if (entry.type === "assistant_message") {
 			appendAssistantBlocks(entry.content ?? [], { entry })
 		} else if (entry.type === "tool_result") {
+			if (things && entry.details?.thing?.name && drawsThing?.(entry.details.thing) !== false) {
+				flushThoughts()
+				const { thing } = entry.details
+				items.push({ ...thingItem(thing), key: `thing:${entry.seq}`, turnKey: currentTurnKey, older: newest.get(thing.name) !== entry.seq })
+				continue
+			}
+			if (entry.details?.source?.line && drawnCalls.has(entry.tool_call_id)) {
+				const lines = linesByTurn.get(currentTurnKey) ?? []
+				// the same line twice in one turn (two calls of one tool) is said once, where it opens to the same
+				const { line, more } = entry.details.source
+				if (!lines.some((one) => one.source.line === line && one.source.more === more)) lines.push({ kind: "line", key: `l:${entry.seq}`, turnKey: currentTurnKey, source: entry.details.source })
+				linesByTurn.set(currentTurnKey, lines)
+				continue
+			}
 			const step = stepsById.get(entry.tool_call_id)
 			if (step) step.result = entry
 			// a denial stays in sight when the work folds, in the words of the card; a tool with no words
 			// of its own has the server's generic question, so it is named instead
 			const decision = step ? stepDecision(entry) : null
-			if (decision?.status === "denied" && decision.action) {
+			if (decision?.status === "denied" && decision.action && !askedIds.has(entry.tool_call_id)) {
 				const name = step.call.name
 				flushThoughts()
 				items.push({
@@ -765,17 +888,27 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 					key: `d:${entry.seq}`,
 					turnKey: currentTurnKey,
 					text: decision.action === `Approve \`${name}\`?` ? __("Denied {0}", [name]) : __("Declined: {0}", [decision.action]),
+					...(arrange && { refused: decision.action === `Approve \`${name}\`?` ? name : decision.action }),
 				})
 			}
 		} else if (entry.type === "compaction") {
 			flushThoughts()
 			items.push({ kind: "compaction", key: `c:${entry.seq}`, turnKey: currentTurnKey, entry })
+		} else if (entry.type === "memory_lost") {
+			flushThoughts()
+			items.push({
+				kind: "notice",
+				key: `n:${entry.seq}`,
+				turnKey: currentTurnKey,
+				text: __("Its memory of this chat was gone. It went on from what is written here."),
+				...(arrange && { reason: "memory" }),
+			})
 		} else if (entry.type === "run_error") {
 			flushThoughts()
 			if (conversation.liveErrorSeqs.includes(entry.seq)) {
 				items.push({ kind: "error", key: `e:${entry.seq}`, turnKey: currentTurnKey, error: entry })
 			} else {
-				items.push({ kind: "notice", key: `n:${entry.seq}`, turnKey: currentTurnKey, text: __("Run failed") })
+				items.push({ kind: "notice", key: `n:${entry.seq}`, turnKey: currentTurnKey, text: __("Run failed"), ...(arrange && { reason: "error", error: entry }) })
 			}
 		} else if (entry.type === "run_ended") {
 			flushThoughts()
@@ -783,7 +916,9 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 				kind: "notice",
 				key: `n:${entry.seq}`,
 				turnKey: currentTurnKey,
+				stop: entry.reason === "aborted",
 				text: END_NOTICES[entry.reason] ?? entry.reason,
+				...(arrange && { reason: entry.reason }),
 			})
 		}
 	}
@@ -792,29 +927,79 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 	// durable replacement. Tool groups keep their call-id key across the swap.
 	appendAssistantBlocks(conversation.partial ?? [], { provisional: true })
 	flushThoughts()
+	items.push(...placed.filter((thing) => !conversation.running || thing.message).map(thingItem))
 	const filtered = items.filter((i) => i.kind !== "group" || i.steps.some((s) => s.call))
-	// A message in flight opens a new turn (a steered one joins the running turn instead), and
+	// A message in flight opens a new turn (a steered one joins the running run instead), and
 	// settles the one before it right away: its run_started lands before the server's copy
 	// of the message, and reading that as the old turn resuming unfolds a finished turn.
 	const opensNewTurn = (conversation.sending ?? []).length > 0
 	// a /compact runs after the latest turn ended: that turn stays settled while it does
 	const unsettledTurnKey =
-		!opensNewTurn && (conversation.running || pending) && conversation.compacting !== "manual"
-			? latestTurnKey
-			: null
+		!opensNewTurn && conversation.running && conversation.compacting !== "manual" ? latestTurnKey : null
+	// a run paused on the user's answer has stopped working: its work folds, and it has no response yet
+	const waitingTurnKey = !opensNewTurn && !conversation.running && pending ? latestTurnKey : null
+	const unfoldedTurnKey = unsettledTurnKey ?? waitingTurnKey
+	const sameRun = (key, other) => other != null && key != null && turns.get(key)?.run === turns.get(other)?.run
+
+	// A card is what its turn came to: what the agent writes or does after the last one belongs to the
+	// work, so it goes above the card, into the fold, and is not drawn while the run still goes. The
+	// words right before the card stay with it as the response.
+	const lastCardByTurn = new Map()
+	for (const item of filtered) if (item.kind === "thing" && item.turnKey) lastCardByTurn.set(item.turnKey, item)
+	const cardResponse = new Map() // a settled turn with a card → the key of its response's first words, if any
+	for (const [turnKey, card] of arrange ? [] : lastCardByTurn) {
+		if (!turns.get(turnKey)?.hasUser || turnKey === waitingTurnKey) continue
+		const works = sameRun(turnKey, unsettledTurnKey)
+		const at = filtered.indexOf(card)
+		const after = filtered.filter(
+			(item, index) =>
+				index > at &&
+				item.turnKey === turnKey &&
+				((item.kind === "text" && !item.keep) || (!works && !item.keep && ["group", "thinking"].includes(item.kind))),
+		)
+		let start = at
+		while (filtered[start - 1]?.turnKey === turnKey && ["text", "thing"].includes(filtered[start - 1].kind)) start--
+		const rest = filtered.filter((item) => !after.includes(item))
+		if (!works) {
+			const words = filtered.slice(start, at).find((item) => item.kind === "text")
+			cardResponse.set(turnKey, turns.get(turnKey).stopped ? null : (words?.key ?? null))
+			rest.splice(start, 0, ...after)
+		}
+		filtered.splice(0, filtered.length, ...rest)
+	}
+
+	// read, a reply is never work: the words after a card are the response as any are, and the words that led to it
+	// stay in sight with them
+	if (arrange)
+		for (const [at, item] of filtered.entries()) {
+			if (item.kind !== "thing") continue
+			for (let i = at - 1; filtered[i]?.turnKey === item.turnKey && ["text", "thing"].includes(filtered[i].kind); i--)
+				if (filtered[i].kind === "text") filtered[i].keep = true
+		}
 
 	// A turn's response is its last text and everything after it; earlier text is commentary
 	// and folds with the work. A turn the user stopped or denied has none, the running one none yet.
 	const responseStart = new Map()
 	for (const [index, item] of filtered.entries()) {
 		const turn = turns.get(item.turnKey)
-		if (item.kind === "text" && !item.provisional && item.turnKey !== unsettledTurnKey && turn && !turn.stopped)
+		if (
+			item.kind === "text" &&
+			!item.provisional &&
+			!cardResponse.has(item.turnKey) &&
+			!sameRun(item.turnKey, unsettledTurnKey) &&
+			item.turnKey !== waitingTurnKey &&
+			turn &&
+			!turn.stopped
+		)
 			responseStart.set(item.turnKey, index)
 	}
 	for (const [turnKey, index] of responseStart) {
 		let start = index // texts in a row are one
 		while (filtered[start - 1]?.kind === "text" && filtered[start - 1].turnKey === turnKey) start--
 		responseStart.set(turnKey, start)
+	}
+	for (const [turnKey, key] of cardResponse) {
+		if (key) responseStart.set(turnKey, filtered.findIndex((item) => item.key === key))
 	}
 	const inResponse = new Set(
 		filtered.filter((item, index) => index >= (responseStart.get(item.turnKey) ?? Infinity)).map((item) => item.key),
@@ -835,8 +1020,10 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 	const withCopyRows = []
 	for (const item of filtered) {
 		withCopyRows.push(item)
+		const last = lastKeyByTurn.get(item.turnKey) === item.key
+		if (last && !sameRun(item.turnKey, unsettledTurnKey)) withCopyRows.push(...(linesByTurn.get(item.turnKey) ?? []))
 		const terminal = terminalTextByTurn.get(item.turnKey)
-		if (!terminal || lastKeyByTurn.get(item.turnKey) !== item.key) continue
+		if (!last || !(terminal || cardResponse.has(item.turnKey))) continue
 		const changed = fileChangesByTurn.get(item.turnKey)
 		if (changed?.size) {
 			withCopyRows.push({
@@ -846,6 +1033,7 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 				files: [...changed.values()],
 			})
 		}
+		if (!terminal) continue
 		const response = terminal.items.at(-1)
 		withCopyRows.push({
 			kind: "turn-copy",
@@ -859,16 +1047,19 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 	const foldableByTurn = new Map()
 	for (const item of withCopyRows) {
 		const turn = turns.get(item.turnKey)
-		if (!turn?.hasUser || item.turnKey === unsettledTurnKey) continue
+		if (!turn?.hasUser || sameRun(item.turnKey, unfoldedTurnKey)) continue
 		const foldable =
 			item.kind === "compaction" ||
 			(!inResponse.has(item.key) &&
-				(["group", "thinking"].includes(item.kind) || (item.kind === "text" && !item.provisional) || item.steered))
+				(["group", "thinking"].includes(item.kind) || (item.kind === "text" && !item.provisional && !item.keep)))
 		if (!foldable) continue
 		const foldableItems = foldableByTurn.get(item.turnKey) ?? []
 		foldableItems.push(item)
 		foldableByTurn.set(item.turnKey, foldableItems)
 	}
+
+	// read, a compaction alone is no work of the turn's: it stays where it happened, and makes no button
+	if (arrange) for (const [turnKey, held] of foldableByTurn) if (held.every((item) => item.kind === "compaction")) foldableByTurn.delete(turnKey)
 
 	const firstFoldableKeyByTurn = new Map(
 		[...foldableByTurn].map(([turnKey, foldableItems]) => [turnKey, foldableItems[0].key]),
@@ -892,14 +1083,33 @@ export function buildItems(conversation, expandedTurnKeys = new Set(), openPanel
 			})
 		}
 		if (foldableKeys.has(item.key) && !expandedTurns.has(item.turnKey)) continue
-		result.push(item)
+		if (arrange && foldableKeys.has(item.key)) item.folded = true
+		if (item.stop && !arrange && foldableByTurn.has(item.turnKey)) continue
+		const stopTurn = item.stop && turns.get(item.turnKey)?.hasUser ? turns.get(item.turnKey) : null
+		result.push(stopTurn ? { ...item, text: foldLabel(stopTurn) } : item)
 	}
 	// a steered message waits last: below the turn it joined, which goes on above it, or
 	// below the message still on its way whose run it joins
 	for (const message of [...(conversation.sending ?? []), ...(conversation.steering ?? [])]) {
 		result.push({ kind: "user", key: message.key, turnKey: null, entry: message.entry })
 	}
-	return result
+	if (!arrange) return result
+	// a turn showed what a later one showed again, drawn or not: what it said is of an earlier version
+	const replaced = new Set()
+	for (const entry of conversation.entries) {
+		const name = entry.details?.thing?.name
+		if (!name || !newest.has(name)) continue
+		const later = conversation.entries.find((other) => other.seq === newest.get(name))
+		if (later && turnByEntry.get(later) !== turnByEntry.get(entry)) replaced.add(turnByEntry.get(entry))
+	}
+	return arrange(result, {
+		folded: foldableByTurn,
+		unseen,
+		replaced,
+		open: expandedTurnKeys,
+		going: (turnKey) => sameRun(turnKey, unfoldedTurnKey),
+		last: conversation.running ? null : latestTurnKey,
+	})
 }
 
 // One row per operation, in transcript order, holding the objects the server sent
@@ -1149,10 +1359,26 @@ export function hasUsage(conversation) {
 	return (conversation.contextTokens ?? 0) > 0 || input + output > 0
 }
 
-// unix seconds → "14:32", with a date prefix once it's no longer today
-export function formatTime(ts) {
+// unix seconds → "14:32" (a host that names a `timeZone` gets 24 hours in that zone; one that does not keeps the browser's own clock), with the day before it once
+// it is no longer today
+export function formatTime(ts, timeZone) {
 	if (!ts) return ""
 	const d = new Date(ts * 1000)
+	if (!timeZone) return formatInBrowser(d) // a host that names no zone keeps its readers' own clock and order
+	let zone = { timeZone }
+	try {
+		d.toLocaleTimeString("en-GB", zone)
+	} catch {
+		return formatInBrowser(d) // a zone name the browser does not know: never a blank thread
+	}
+	const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", ...zone })
+	const today = (date) => date.toLocaleDateString("en-GB", { ...zone, year: "numeric", month: "numeric", day: "numeric" })
+	if (today(d) === today(new Date())) return time
+	if (today(d) === today(new Date(Date.now() - 86400000))) return `Yesterday, ${time}` // the word a list says too
+	return `${d.toLocaleDateString("en-GB", { ...zone, month: "short", day: "numeric" })}, ${time}`
+}
+
+function formatInBrowser(d) {
 	const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 	if (d.toDateString() === new Date().toDateString()) return time
 	return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`
@@ -1169,4 +1395,15 @@ export function formatTokens(n) {
 	if (n < 1000) return String(n)
 	if (n < 1_000_000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k"
 	return (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M"
+}
+
+/**
+ * Whether the words of a message from the host are written for the agent, so that the chat folds them to one line. The
+ * host says it with `source.for === "agent"`. A source written before the host marked them has no `for` and carries
+ * `text` only when it was a brief or a move: that is the fallback for messages already in the log (it is append-only),
+ * and it ends with them.
+ */
+export function isForAgent(source) {
+	if (!source?.text) return false
+	return source.for === undefined ? true : source.for === "agent"
 }

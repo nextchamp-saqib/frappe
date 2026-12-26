@@ -27,6 +27,8 @@ finger?.addEventListener("change", measure)
 // returns the undo
 export function measureLayoutBy(el) {
 	const observer = new ResizeObserver(([entry]) => {
+		// a chat its page has put away has no box: it keeps the layout it had
+		if (!entry.contentRect.width) return
 		box = { width: entry.contentRect.width }
 		measure()
 	})

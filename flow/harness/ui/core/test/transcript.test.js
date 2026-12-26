@@ -5,10 +5,12 @@ import {
 	applyEvent,
 	approvalToAnswer,
 	buildItems,
+	isForAgent,
 	buildTranscriptRows,
 	codeRefLabel,
 	compactDisplayText,
 	conversationTitle,
+	formatTime,
 	formatDuration,
 	hasUsage,
 	initialConversation,
@@ -481,7 +483,7 @@ test("a settled turn stays folded while the next runs, with messages on their wa
 	assert.deepEqual(items.slice(0, -1), buildItems({ ...conversation, steering: [] }))
 })
 
-test("a turn folds only once its run ends, approval pauses and steered messages included, and a running reply counts from its run's start", () => {
+test("a turn folds only once its run ends, approval pauses included, a steered message standing with the turn it opens, and a running reply counts from its run's start", () => {
 	const conversation = initialConversation()
 	for (const event of [
 		{ type: "run_started", seq: 1, ts: 100 },
@@ -501,10 +503,11 @@ test("a turn folds only once its run ends, approval pauses and steered messages 
 		{ type: "run_ended", seq: 5, ts: 105, reason: "paused" },
 	])
 		applyEvent(conversation, event)
-	// paused, nothing folds; the gated call waits in the approval card
+	assert.deepEqual(conversation.approvalWaits["call-1"], { start: 105 })
 	assert.deepEqual(buildItems(conversation).map((item) => item.kind), ["user", "thinking", "text"])
+	assert.deepEqual(buildItems(conversation, new Set(), new Set(), { asks: false }).map((item) => item.kind), ["user", "thinking", "text"])
 
-	// a message steered into the resumed run joins its turn
+	// a message steered into the resumed run settles nothing while the run goes on
 	for (const event of [
 		{ type: "run_started", seq: 6, ts: 110 },
 		{ type: "tool_result", seq: 7, ts: 110, tool_call_id: "call-1", content: "[wrote]" },
@@ -519,6 +522,7 @@ test("a turn folds only once its run ends, approval pauses and steered messages 
 		{ type: "tool_result", seq: 10, ts: 116, tool_call_id: "call-2", content: "[wrote]" },
 	])
 		applyEvent(conversation, event)
+	assert.deepEqual(conversation.approvalWaits["call-1"], { start: 105, end: 110 })
 	assert.deepEqual(buildItems(conversation).map((item) => item.kind), ["user", "thinking", "text", "group", "user", "group"])
 
 	applyEvent(conversation, {
@@ -531,21 +535,22 @@ test("a turn folds only once its run ends, approval pauses and steered messages 
 	applyEvent(conversation, { type: "run_ended", seq: 12, ts: 130.5, reason: "done" })
 
 	const collapsed = buildItems(conversation)
-	assert.deepEqual(collapsed.map((item) => item.kind), ["user", "turn-fold", "text", "turn-copy"])
-	assert.equal(collapsed[1].label, "Worked for 30s")
-	assert.equal(collapsed.at(-1).text, "Done.")
-	const expanded = buildItems(conversation, new Set([collapsed[1].turnKey]))
-	assert.deepEqual(expanded.map((item) => item.kind), [
+	assert.deepEqual(collapsed.map((item) => item.kind), [
 		"user",
 		"turn-fold",
-		"thinking",
 		"text",
 		"group",
+		"turn-copy",
 		"user",
-		"group",
+		"turn-fold",
 		"text",
 		"turn-copy",
 	])
+	assert.equal(collapsed[1].label, "Worked for 10s")
+	assert.equal(collapsed[6].label, "Worked for 18s")
+	assert.equal(collapsed.at(-1).text, "Done.")
+	const expanded = buildItems(conversation, new Set([collapsed[6].turnKey]))
+	assert.deepEqual(expanded.slice(5).map((item) => item.kind), ["user", "turn-fold", "group", "text", "turn-copy"])
 })
 
 test("a /compact after a turn leaves it folded, adds no time to it, and sits below its copy row", () => {
@@ -584,6 +589,19 @@ test("a /compact after a turn leaves it folded, adds no time to it, and sits bel
 		"turn-copy",
 		"compaction",
 	])
+})
+
+test("a chat whose engine lost its memory says so, outside the fold", () => {
+	const conversation = initialConversation()
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 10 },
+		{ type: "user_message", seq: 2, ts: 10, content: "Go on" },
+		{ type: "memory_lost", seq: 3, ts: 11 },
+		{ type: "assistant_message", seq: 4, ts: 15, content: [{ type: "text", text: "Done." }], stop_reason: "stop" },
+		{ type: "run_ended", seq: 5, ts: 15, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	assert.deepEqual(buildItems(conversation).map((item) => item.kind), ["user", "notice", "text", "turn-copy"])
 })
 
 test("a turn's last text and all after it stay out of its fold, the copy row closing them", () => {
@@ -658,7 +676,7 @@ test("aborted response keeps its partial assistant content", () => {
 })
 
 test("a turn the user stopped or denied folds all its text with the work", () => {
-	for (const [events, label, expanded] of [
+	for (const [events, label, expanded, kinds] of [
 		[
 			[
 				{ type: "run_started", seq: 1, ts: 30 },
@@ -679,7 +697,8 @@ test("a turn the user stopped or denied folds all its text with the work", () =>
 			],
 			"You stopped after 6s",
 			// the commentary, the tool group, and the aborted partial
-			["user", "turn-fold", "text", "group", "text", "notice"],
+			["user", "turn-fold", "text", "group", "text"],
+			["user", "turn-fold"], // the fold says the stop
 		],
 		[
 			[
@@ -710,12 +729,13 @@ test("a turn the user stopped or denied folds all its text with the work", () =>
 			],
 			"Worked for 7s",
 			["user", "turn-fold", "text", "group", "notice"],
+			["user", "turn-fold", "notice"],
 		],
 	]) {
 		const conversation = initialConversation()
 		for (const event of events) applyEvent(conversation, event)
 		const collapsed = buildItems(conversation)
-		assert.deepEqual(collapsed.map((item) => item.kind), ["user", "turn-fold", "notice"], label)
+		assert.deepEqual(collapsed.map((item) => item.kind), kinds, label)
 		assert.equal(collapsed[1].label, label)
 		assert.deepEqual(buildItems(conversation, new Set([collapsed[1].turnKey])).map((item) => item.kind), expanded, label)
 	}
@@ -1160,4 +1180,316 @@ test("a chat has usage to show once it holds context or has spent tokens", () =>
 	assert.equal(hasUsage(conversation), false)
 	assert.equal(hasUsage({ ...conversation, contextTokens: 1200 }), true)
 	assert.equal(hasUsage({ ...conversation, contextTokens: null, usage: { ...conversation.usage, output: 5 } }), true)
+})
+
+// a turn that asks twice: the words, then one ask per gated call, each answered on its own
+function askingConversation() {
+	const conversation = initialConversation()
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 100 },
+		{ type: "user_message", seq: 2, ts: 100, content: "Do both" },
+		{
+			type: "assistant_message",
+			seq: 3,
+			ts: 105,
+			content: [
+				{ type: "text", text: "I will write both files." },
+				{ type: "tool_call", id: "c1", name: "write", arguments: { path: "a.js" } },
+				{ type: "tool_call", id: "c2", name: "write", arguments: { path: "b.js" } },
+			],
+			stop_reason: "tool_use",
+		},
+		{
+			type: "approval_required",
+			seq: 4,
+			ts: 105,
+			calls: [
+				{ id: "c1", name: "write", args: { path: "a.js" }, prompt: "Write a.js" },
+				{ id: "c2", name: "write", args: { path: "b.js" }, prompt: "Write b.js" },
+			],
+		},
+		{ type: "run_ended", seq: 5, ts: 105, reason: "paused" },
+	])
+		applyEvent(conversation, event)
+	return conversation
+}
+
+test("a reloaded chat has its asks from the loop's marks on the results, with no memory of the page", () => {
+	const conversation = askingConversation()
+	conversation.pendingApproval = null
+	for (const event of [
+		{ type: "run_started", seq: 6, ts: 110 },
+		{ type: "tool_result", seq: 7, ts: 110, tool_call_id: "c1", content: "[wrote]", details: { asked: "Write a.js" } },
+		{ type: "tool_result", seq: 8, ts: 110, tool_call_id: "c2", content: "{}", details: { user_answer: "make it c.js", asked: "Write b.js" } },
+		{ type: "run_ended", seq: 9, ts: 111, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	const asks = buildItems(conversation).filter((item) => item.kind === "ask")
+	assert.deepEqual(asks.map((item) => [item.id, item.answer, item.asked]), [
+		["c1", "Approve", "Write a.js"],
+		["c2", "make it c.js", "Write b.js"],
+	])
+	// a call the reviewer let through was never asked about: no ask
+	applyEvent(conversation, { type: "tool_result", seq: 10, ts: 112, tool_call_id: "c3", content: "ok", details: { review: { decision: "allow" } } })
+	assert.equal(buildItems(conversation).filter((item) => item.kind === "ask").length, 2)
+})
+
+test("an ask carries the card its tool sent, from the result's mark after a reload", () => {
+	const card = { say: "I'll write a.", thing: { kind: "document", title: "a.js" }, yes: "Write", no: "Not now", done: { yes: "Written by you" } }
+	const conversation = askingConversation()
+	conversation.pendingApproval = null
+	for (const event of [
+		{ type: "run_started", seq: 6, ts: 110 },
+		{ type: "tool_result", seq: 7, ts: 110, tool_call_id: "c1", content: '{"doctype": "Note", "name": "a"}', details: { asked: "Write a.js", card } },
+		{ type: "run_ended", seq: 8, ts: 111, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	const [ask] = buildItems(conversation).filter((item) => item.kind === "ask")
+	assert.deepEqual([ask.card, ask.result], [card, '{"doctype": "Note", "name": "a"}'])
+})
+
+const userAt = (seq, ts, text, source) => ({ seq, type: "user_message", ts, content: [{ type: "text", text }], source })
+
+test("a host's thing is drawn at the call that showed it, in place of the call's step", () => {
+	const thing = { name: "t1", title: "Reply" }
+	const entries = [
+		userAt(1, 10, "hi"),
+		{ seq: 2, type: "assistant_message", ts: 11, content: [{ type: "tool_call", id: "c1", name: "display_item", arguments: {} }] },
+		{ seq: 3, type: "tool_result", ts: 12, tool_call_id: "c1", tool_name: "display_item", content: "Shown.", details: { thing } },
+	]
+	let conversation = initialConversation()
+	for (const entry of entries) conversation = applyEvent(conversation, entry)
+	conversation = { ...conversation, running: true }
+	const kinds = (options) => buildItems(conversation, new Set(), new Set(), options).map((item) => item.kind)
+	assert.deepEqual(kinds({ things: [] }), ["user", "thing"])
+	// the same thing in the host's list is not drawn twice
+	assert.deepEqual(kinds({ things: [{ ...thing, at: 5 }] }), ["user", "thing"])
+	// a page with no things of its own keeps the step
+	assert.deepEqual(kinds({}), ["user", "group"])
+})
+
+test("what a run writes after its last card folds with the work above the card, the words right before it stay", () => {
+	const text = (seq, words) => ({ seq, type: "assistant_message", ts: 10 + seq, content: [{ type: "text", text: words }] })
+	const call = (seq, name) => ({ seq, type: "assistant_message", ts: 10 + seq, content: [{ type: "tool_call", id: `c${seq}`, name, arguments: {} }] })
+	const result = (seq, details = {}) => ({ seq, type: "tool_result", ts: 10 + seq, tool_call_id: `c${seq - 1}`, tool_name: "x", content: "ok", details })
+	const read = (entries, { running = false, open = false, ...more } = {}) => {
+		let conversation = initialConversation()
+		for (const entry of [userAt(1, 10, "hi"), ...entries]) conversation = applyEvent(conversation, entry)
+		const expanded = new Set(open ? ["turn:1"] : [])
+		return buildItems({ ...conversation, running, ...more }, expanded, new Set(), { things: [] }).map((item) =>
+			item.kind === "text" ? item.block.text : item.kind,
+		)
+	}
+	const card = (seq) => [call(seq, "display_item"), result(seq + 1, { thing: { name: `t${seq}` } })]
+	assert.deepEqual(read([...card(2), text(4, "It is ready, shown above.")]), ["user", "turn-fold", "thing"])
+	// opened, they are above the card too
+	assert.deepEqual(read([...card(2), text(4, "Ready.")], { open: true }), ["user", "turn-fold", "Ready.", "thing"])
+	const full = [text(2, "Looking."), call(3, "read"), result(4), text(5, "Two are late."), ...card(6), text(8, "Done."), call(9, "read"), result(10), text(11, "Shown above.")]
+	assert.deepEqual(read(full), ["user", "turn-fold", "Two are late.", "thing", "turn-copy"])
+	assert.deepEqual(read(full, { open: true }), ["user", "turn-fold", "Looking.", "group", "Done.", "group", "Shown above.", "Two are late.", "thing", "turn-copy"])
+	// words the steps came after are no response to keep
+	assert.deepEqual(read([text(2, "Looking."), call(3, "read"), result(4), ...card(5)]), ["user", "turn-fold", "thing"])
+	// while the run goes its steps show, the words after the card do not
+	assert.deepEqual(read(full.slice(0, -1), { running: true }), ["user", "Looking.", "group", "Two are late.", "thing", "group"])
+	assert.deepEqual(read([...card(2)], { running: true, partial: [{ type: "text", text: "It is re" }] }), ["user", "thing"])
+})
+
+test("a host's thing with no call goes before the first message sent after it came up, the rest last", () => {
+	let conversation = initialConversation()
+	for (const entry of [userAt(1, 10, "one"), userAt(2, 20, "two")]) conversation = applyEvent(conversation, entry)
+	conversation = { ...conversation, running: false }
+	const things = [{ name: "late", at: 30 }, { name: "early", at: 15 }]
+	const items = (running) =>
+		buildItems({ ...conversation, running }, new Set(), new Set(), { things }).map((item) => item.thing?.name ?? userText(item.entry ?? item))
+	assert.equal(items(false).indexOf("early"), 1)
+	assert.equal(items(false).at(-1), "late")
+	// one that comes up during a run waits for its end, so the answer being written does not jump
+	assert.equal(items(true).includes("late"), false)
+})
+
+test("a host's thing that is the user's message on its way is last, also during a run, until the message is there", () => {
+	const things = [{ name: "m", at: 15, message: "Reply: Send it" }]
+	const last = (entries, running) => {
+		let conversation = initialConversation()
+		for (const entry of entries) conversation = applyEvent(conversation, entry)
+		return buildItems({ ...conversation, running }, new Set(), new Set(), { things }).filter((item) => item.kind === "thing").length
+	}
+	assert.equal(last([userAt(1, 10, "one")], true), 1)
+	assert.equal(last([userAt(1, 10, "one")], false), 1)
+	assert.equal(last([userAt(1, 10, "one"), userAt(2, 25, "Reply: Send it")], true), 0)
+	// the same words said before are another message
+	assert.equal(last([userAt(1, 10, "Reply: Send it")], false), 1)
+})
+
+test("a message with a line for its source is a line, not the user's bubble", () => {
+	const source = { kind: "job", line: "Sort key: done, 4 min" }
+	const conversation = applyEvent(initialConversation(), userAt(1, 10, "The job ended", source))
+	assert.deepEqual(buildItems(conversation).map(({ kind, source }) => ({ kind, source })), [{ kind: "line", source }])
+})
+
+test("the line of a message from the host's work carries the time it was sent, for the host's own words over it", () => {
+	const source = { kind: "brief", line: "Title", text: "Words for the agent" }
+	const conversation = applyEvent(initialConversation(), userAt(1, 10, "Words for the agent", source))
+	assert.equal(buildItems(conversation)[0].ts, 10)
+})
+
+test("the host's mark decides which lines fold: for the agent folds; a source from before the mark folds by its text", () => {
+	assert.equal(isForAgent({ kind: "brief", line: "Title", text: "Words", for: "agent" }), true)
+	assert.equal(isForAgent({ kind: "news", line: "Title", text: "Words", for: "sample" }), false, "a text for someone else stays a line")
+	assert.equal(isForAgent({ kind: "brief", line: "Title", text: "Words" }), true, "written before the mark")
+	assert.equal(isForAgent({ kind: "job", line: "Title" }), false, "no text")
+	const source = { kind: "brief", line: "Title", text: "Words", for: "agent" }
+	assert.equal(buildItems(applyEvent(initialConversation(), userAt(1, 10, "Words", source)))[0].forAgent, true)
+})
+
+test("replies a tool of the app's offers are drawn under the turn, not as a step", () => {
+	let conversation = initialConversation()
+	for (const entry of [
+		userAt(1, 10, "hi"),
+		{ seq: 2, type: "assistant_message", ts: 11, content: [{ type: "tool_call", id: "c1", name: "list_choices", arguments: {} }] },
+		{ seq: 3, type: "tool_result", ts: 12, tool_call_id: "c1", tool_name: "list_choices", content: "Offered.", details: { replies: ["Go ahead"] } },
+		{ seq: 4, type: "assistant_message", ts: 13, content: [{ type: "text", text: "I would merge it." }] },
+	])
+		conversation = applyEvent(conversation, entry)
+	conversation = { ...conversation, running: false }
+	assert.deepEqual(suggestedReplies(conversation).replies, ["Go ahead"])
+	assert.deepEqual(buildItems(conversation).map((item) => item.kind), ["user", "text", "turn-copy"])
+})
+
+test("a run the host took up again after it broke off shows the host's line, not the failure", () => {
+	let conversation = initialConversation()
+	for (const entry of [
+		userAt(1, 10, "hi"),
+		{ seq: 2, type: "run_error", ts: 11, message: "The server stopped." },
+		userAt(3, 12, "Go on.", { kind: "resume", line: "The connection broke off. Going on." }),
+	])
+		conversation = applyEvent(conversation, entry)
+	assert.deepEqual(buildItems(conversation).map((item) => item.kind), ["user", "line"])
+})
+
+test("a message sent mid-run stands between the replies around it, and only steps fold", () => {
+	const conversation = initialConversation()
+	const call = (seq, id) => [
+		{ type: "assistant_message", seq, ts: seq, content: [{ type: "tool_call", id, name: "bash", arguments: {} }] },
+		{ type: "tool_result", seq: seq + 1, ts: seq + 1, tool_call_id: id, content: "ok" },
+	]
+	const text = (seq, words) => ({ type: "assistant_message", seq, ts: seq, content: [{ type: "text", text: words }] })
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 1 },
+		{ type: "user_message", seq: 2, ts: 2, content: "Who uses it?" },
+		...call(3, "c1"),
+		text(5, "Four teams."),
+		{ type: "user_message", seq: 6, ts: 6, content: "only since november" },
+		...call(7, "c2"),
+		text(9, "One team."),
+		{ type: "run_ended", seq: 10, ts: 10, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	assert.deepEqual(
+		buildItems(conversation).map((item) => item.block?.text ?? item.entry?.content ?? item.kind),
+		["Who uses it?", "turn-fold", "Four teams.", "turn-copy", "only since november", "turn-fold", "One team.", "turn-copy"],
+	)
+})
+
+test("a stop before any step is one line", () => {
+	const conversation = initialConversation()
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 1 },
+		{ type: "user_message", seq: 2, ts: 2, content: "Go" },
+		{ type: "run_ended", seq: 3, ts: 5, reason: "aborted" },
+	])
+		applyEvent(conversation, event)
+	assert.deepEqual(buildItems(conversation).map((item) => item.text ?? item.kind), ["user", "You stopped after 3s"])
+})
+
+test("a thing drawn again is live only where it was drawn last, and a result's own line goes under the reply", () => {
+	const conversation = initialConversation()
+	const show = (seq, id, details) => [
+		{ type: "assistant_message", seq, ts: seq, content: [{ type: "tool_call", id, name: "display_item", arguments: {} }] },
+		{ type: "tool_result", seq: seq + 1, ts: seq + 1, tool_call_id: id, content: "ok", details },
+	]
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 1 },
+		{ type: "user_message", seq: 2, ts: 2, content: "Show it, and always in INR" },
+		...show(3, "c1", { thing: { name: "a" } }),
+		...show(5, "c2", { source: { line: "Rule kept" } }),
+		...show(7, "c3", { thing: { name: "a" } }),
+		{ type: "assistant_message", seq: 9, ts: 9, content: [{ type: "text", text: "Here." }] },
+		{ type: "run_ended", seq: 10, ts: 10, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	const items = buildItems(conversation, new Set(), new Set(), { things: [{ name: "a", at: 3, waits: true }] })
+	assert.deepEqual(items.map((item) => item.kind), ["user", "turn-fold", "thing", "thing", "line"])
+	assert.deepEqual(items.filter((item) => item.kind === "thing").map((item) => item.older), [true, false])
+})
+
+test("the same source line said twice in one turn is one line", () => {
+	const conversation = initialConversation()
+	const show = (seq, id) => [
+		{ type: "assistant_message", seq, ts: seq, content: [{ type: "tool_call", id, name: "display_item", arguments: {} }] },
+		{ type: "tool_result", seq: seq + 1, ts: seq + 1, tool_call_id: id, content: "ok", details: { source: { line: "Kept what you decided" } } },
+	]
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 1 },
+		{ type: "user_message", seq: 2, ts: 2, content: "Go" },
+		...show(3, "c1"),
+		...show(5, "c2"),
+		{ type: "assistant_message", seq: 7, ts: 7, content: [{ type: "text", text: "Done." }] },
+		{ type: "run_ended", seq: 8, ts: 8, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	assert.equal(buildItems(conversation).filter((item) => item.kind === "line").length, 1)
+})
+
+test("a source line keeps what the app sent with it, and two that open to different words are two lines", () => {
+	const conversation = initialConversation()
+	const kept = (seq, id, more) => [
+		{ type: "assistant_message", seq, ts: seq, content: [{ type: "tool_call", id, name: "save", arguments: {} }] },
+		{ type: "tool_result", seq: seq + 1, ts: seq + 1, tool_call_id: id, content: "ok", details: { source: { line: "Draft saved", more } } },
+	]
+	for (const event of [
+		{ type: "run_started", seq: 1, ts: 1 },
+		{ type: "user_message", seq: 2, ts: 2, content: "Go" },
+		...kept(3, "c1", "Use INR"),
+		...kept(5, "c2", "Use IST"),
+		...kept(7, "c3", "Use IST"),
+		{ type: "assistant_message", seq: 9, ts: 9, content: [{ type: "text", text: "Done." }] },
+		{ type: "user_message", seq: 10, ts: 10, content: "x", source: { line: "A decision", more: "From a message" } },
+		{ type: "run_ended", seq: 11, ts: 11, reason: "done" },
+	])
+		applyEvent(conversation, event)
+	const more = buildItems(conversation).filter((item) => item.kind === "line").map((item) => item.source.more)
+	assert.deepEqual(more, ["Use INR", "Use IST", "From a message"])
+})
+
+test("the message that began a run keeps that run's id; one steered in does not", () => {
+	const s = initialConversation()
+	applyEvent(s, { type: "run_started", seq: 1, run_id: "r1" })
+	applyEvent(s, { type: "user_message", seq: 2, content: "Delete the old prices" })
+	applyEvent(s, { type: "assistant_message", seq: 3, content: [{ type: "text", text: "On it." }] })
+	applyEvent(s, { type: "user_message", seq: 4, content: "Only last year's" })
+	applyEvent(s, { type: "run_ended", seq: 5, reason: "done" })
+	applyEvent(s, { type: "user_message", seq: 6, content: "Said between runs" })
+	assert.deepEqual(s.runOf, { 2: "r1" })
+})
+
+test("a time reads in 24 hours, in the host's zone when it names one", () => {
+	const ts = Date.UTC(2020, 11, 21, 17, 26) / 1000 // 22:56 in Kolkata, on the 21st
+	assert.match(formatTime(ts, "Asia/Kolkata"), /^21 Dec, 22:56$/)
+	assert.match(formatTime(ts, "UTC"), /^21 Dec, 17:26$/)
+	assert.doesNotMatch(formatTime(ts, "Asia/Kolkata"), /[AP]M/i)
+	assert.match(formatTime(ts, "Nowhere/Land"), /\d:\d\d/) // an unknown zone name falls back to the browser's, never throws
+})
+
+test("yesterday's time says Yesterday, as a list does", () => {
+	const ts = Date.now() / 1000 - 86400
+	assert.match(formatTime(ts, "UTC"), /^Yesterday, \d\d:\d\d$/)
+})
+
+test("an ending knows the run it ended", () => {
+	const s = initialConversation()
+	applyEvent(s, { type: "run_started", seq: 1, run_id: "r1" })
+	applyEvent(s, { type: "user_message", seq: 2, content: "Go" })
+	applyEvent(s, { type: "run_ended", seq: 3, reason: "aborted" })
+	assert.deepEqual(s.endedRunOf, { 3: "r1" })
 })

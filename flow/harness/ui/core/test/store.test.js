@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ref, watch } from "vue"
+import { computed, ref, watch } from "vue"
 
 import { FlowAPIError } from "../src/client.js"
 import { chatFontWeight, layout } from "../src/layout.js"
@@ -8,6 +8,14 @@ import { createFlowStore, MAX_ATTACHMENTS } from "../src/store.js"
 import { applyEvent } from "../src/transcript.js"
 
 globalThis.localStorage = {
+	getItem() {
+		return null
+	},
+	setItem() {},
+}
+// Node 25 and later have a sessionStorage of their own: it would carry one test's waiting
+// messages into the next
+globalThis.sessionStorage = {
 	getItem() {
 		return null
 	},
@@ -1366,6 +1374,94 @@ function step(event) {
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 const running = async () => ({ entries: [{ type: "run_started", seq: 1 }], latest_seq: 1 })
 
+test("a host's queue: a message sent mid-run waits on its server, which says when it goes; a stop hands back the words", async () => {
+	const calls = []
+	const done = step({ type: "run_ended", seq: 2, reason: "done" })
+	const client = hostClient(calls)
+	client.entries = running
+	client.abort = async () => calls.push(["abort"])
+	client.run = async () => calls.push(["run"]) // never: the host sends
+	client.stream = () => pacedStream([done])
+	const queued = ref([])
+	const queue = {
+		async send(sid, message) {
+			calls.push(["send", sid, message])
+			queued.value = [...queued.value, { key: `q${queued.value.length + 1}`, message }]
+			return { status: "queued" }
+		},
+		async change(key, message) {
+			calls.push(["change", key, message])
+			return true
+		},
+		async remove(key) {
+			calls.push(["remove", key])
+			queued.value = queued.value.filter((item) => item.key !== key)
+			return true
+		},
+		async sendNow(key) {
+			calls.push(["sendNow", key])
+			return true
+		},
+		async stop(sid) {
+			calls.push(["stop", sid])
+			const stops = calls.filter(([kind]) => kind === "stop").length
+			if (stops === 1) throw new Error("the host restarts")
+			if (stops === 3) return { draft: { text: "", attachments: [{ id: "f1" }] } }
+			return { draft: { text: "my slip", attachments: [] } }
+		},
+	}
+	const flow = createFlowStore(client, { single: true, steers: false, queue, queued })
+	await flow.openSession("s1")
+	await settle()
+
+	assert.equal(await flow.send("Also check this"), true)
+	assert.equal(await flow.send("And this"), true)
+	await settle()
+	assert.deepEqual(calls, [
+		["send", "s1", "Also check this"],
+		["send", "s1", "And this"],
+	])
+	assert.equal(flow.state.conversation.sending.length, 0) // no bubble: it waits above the box
+	assert.deepEqual(flow.state.queued.map((item) => [item.key, item.label]), [
+		["q1", "Also check this"],
+		["q2", "And this"],
+	])
+
+	// changed and taken back on the server, sent now by the server
+	assert.equal(await flow.changeQueued(flow.state.queued[0], " Also check that "), true)
+	assert.equal(flow.state.queued[0].label, "Also check that")
+	await flow.removeQueued(flow.state.queued[1])
+	await settle()
+	await flow.sendQueued(flow.state.queued[0])
+	assert.deepEqual(calls.slice(2), [
+		["change", "q1", "Also check that"],
+		["remove", "q2"],
+		["sendNow", "q1"],
+	])
+
+	// a run that ends sends nothing from here: the host does
+	done.open()
+	await done.done
+	await settle()
+	assert.equal(calls.filter(([kind]) => kind === "run").length, 0)
+
+	// Stop goes to the host, asked again when it does not answer, and the words it hands back land in the box
+	await flow.abort()
+	assert.deepEqual(calls.slice(-2), [["stop", "s1"], ["stop", "s1"]])
+	assert.deepEqual(flow.state.draft, { text: "my slip", attachments: [], keep: true }) // joins what is typed
+	// a turn of files alone gets its files back
+	flow.setDraft(null)
+	await flow.abort()
+	assert.deepEqual(flow.state.draft, { text: "", attachments: [{ id: "f1" }], keep: true })
+	// pressed again before the host has answered, it is the same stop: its words come back once
+	const asked = () => calls.filter(([kind]) => kind === "stop").length
+	const before = asked()
+	await Promise.all([flow.abort(), flow.abort()])
+	assert.equal(asked(), before + 1)
+	await flow.abort()
+	assert.equal(asked(), before + 2)
+})
+
 test("waiting messages go one per run that ran its course; a pause, stop or denial holds them", async () => {
 	const calls = []
 	const paused = step({ type: "run_ended", seq: 2, reason: "paused" })
@@ -1423,6 +1519,65 @@ test("waiting messages go one per run that ran its course; a pause, stop or deni
 	assert.equal(calls.length, 3)
 	assert.deepEqual(queued(), ["One more"])
 	flow.detach()
+})
+
+test("where the page steers, a message sent during a run goes out at once and joins it", async () => {
+	const calls = []
+	const client = hostClient(calls)
+	client.entries = async () => ({ entries: [{ type: "run_started", seq: 1 }], latest_seq: 1 })
+	const flow = createFlowStore(client, { steers: true })
+	await flow.openSession("s1")
+	assert.equal(await flow.send("Use the other branch"), true)
+	await settle()
+	assert.deepEqual(calls, [["run", "Use the other branch"]])
+	assert.deepEqual(flow.state.queued, [])
+	flow.detach()
+})
+
+test("where the page keeps one conversation, a message sent before it has loaded waits for it and starts no other", async () => {
+	const calls = []
+	const log = { entries: [{ type: "user_message", seq: 1, content: "Earlier" }, { type: "run_started", seq: 2 }, { type: "run_ended", seq: 3, reason: "done" }], latest_seq: 3 }
+	const open = async (entries = log) => {
+		calls.length = 0
+		const client = hostClient(calls)
+		let answer
+		client.session = (sid) => new Promise((resolve, reject) => (answer = { load: () => resolve({ session_id: sid, model: "m", latest_seq: 3 }), fail: () => reject(new FlowAPIError(502, "away")) }))
+		client.entries = async () => entries
+		client.createSession = async () => assert.fail("another conversation was started")
+		const flow = createFlowStore(client, { single: true, steers: true })
+		void flow.openSession("s1", { quiet: true })
+		await settle()
+		return { flow, load: () => answer.load(), fail: () => answer.fail() }
+	}
+	const bubbles = (flow) => flow.state.conversation.sending.map((item) => item.entry.content[0].text)
+
+	const one = await open()
+	const sent = [one.flow.send("First"), one.flow.send("Second")]
+	assert.deepEqual([bubbles(one.flow), calls], [["First", "Second"], []])
+	one.load()
+	assert.deepEqual(await Promise.all(sent), [true, true])
+	assert.deepEqual(calls, [["run", "First"], ["run", "Second"]])
+	assert.equal(one.flow.state.sessionId, "s1")
+	one.flow.detach()
+
+	// one that cannot be opened hands the words back and stays; the next message tries again
+	const away = await open()
+	const lost = away.flow.send("Hello")
+	away.fail()
+	assert.equal(await lost, false)
+	assert.deepEqual([away.flow.state.sessionId, away.flow.state.unopened, bubbles(away.flow), calls], ["s1", true, [], []])
+	const again = away.flow.send("Hello")
+	await settle()
+	assert.deepEqual(bubbles(away.flow), ["Hello"])
+	away.load()
+	assert.equal(await again, true)
+	assert.deepEqual([away.flow.state.unopened, calls], [false, [["run", "Hello"]]])
+	away.flow.detach()
+
+	// no conversation at all: nothing is sent, and none is made
+	const none = createFlowStore({ createSession: async () => assert.fail("a conversation was started") }, { single: true })
+	assert.equal(await none.send("Hello"), false)
+	none.detach()
 })
 
 test("a message sent while the last one is on its way waits for that run, even across a chat switch", async () => {
@@ -1519,17 +1674,23 @@ test("a steered message waits as a bubble below the turn until its echo, however
 	flow.detach()
 })
 
-test("a steer the turn never took goes when the turn ends; a pause keeps it for the resumed turn", async () => {
-	for (const [reason, left] of [
-		["denied", 0],
-		["budget", 0],
-		["max_turns", 0],
-		["paused", 1],
+test("a steer the turn never took is not lost: it goes next after a turn that ran its course, else it waits; a pause keeps it for the resumed turn", async () => {
+	for (const [reason, steering, waiting, runs] of [
+		["denied", 0, ["Also check this"], 1],
+		["aborted", 0, ["Also check this"], 1],
+		["error", 0, ["Also check this"], 1],
+		["budget", 0, [], 2],
+		["max_turns", 0, [], 2],
+		["paused", 1, [], 1],
 	]) {
 		const ended = step({ type: "run_ended", seq: 2, reason })
-		const client = hostClient([])
+		const calls = []
+		const client = hostClient(calls)
 		client.entries = running
-		client.run = async () => ({ status: "steered" })
+		client.run = async (sid, message) => {
+			calls.push(["run", message])
+			return { status: calls.length > 1 ? "started" : "steered" }
+		}
 		client.stream = () => pacedStream([ended])
 		const flow = createFlowStore(client)
 		await flow.openSession("s1")
@@ -1539,11 +1700,13 @@ test("a steer the turn never took goes when the turn ends; a pause keeps it for 
 		assert.equal(flow.state.conversation.steering.length, 1, reason)
 		ended.open()
 		await ended.done
-		assert.equal(flow.state.conversation.steering.length, left, reason)
+		await settle()
+		assert.equal(flow.state.conversation.steering.length, steering, reason)
+		assert.deepEqual(flow.state.queued.map((item) => item.label), waiting, reason)
+		assert.equal(calls.filter(([kind]) => kind === "run").length, runs, reason)
 		flow.detach()
 	}
 })
-
 test("the server decides whether a message steered or opened a turn, and its bubble follows once", async () => {
 	for (const [busy, text, status, echo, steering, sending] of [
 		// a steer the server turned into a turn of its own (the run had ended unheard) gets its bubble
@@ -1591,7 +1754,8 @@ test("a waiting message the run can't take now waits again in its own chat's que
 
 	// nothing is sent or steered past an unanswered approval
 	flow.state.conversation.pendingApproval = { seq: 2, calls: [{ id: "c1" }], answers: {} }
-	assert.equal(await flow.send("just use the create tool"), false)
+	// (words typed there answer the ask, so they are not sent either)
+	assert.equal(await flow.send("just use the create tool", [{ name: "a.png" }]), false)
 	assert.equal(flow.state.toast.kind, "error")
 	flow.state.toast = null
 	await flow.sendQueued(flow.state.queued[0])
@@ -1621,6 +1785,402 @@ test("a waiting message the run can't take now waits again in its own chat's que
 	await flow.openSession("s1")
 	assert.deepEqual(queued(), ["Also check this"])
 	flow.detach()
+})
+
+test("a host's waiting message reads as steering from the press, and waits again if the host does not take it", async () => {
+	const client = hostClient([])
+	client.entries = running
+	const queued = ref([])
+	let answer
+	let refuse
+	const queue = { sendNow: () => new Promise((resolve, reject) => ([answer, refuse] = [resolve, reject])) }
+	const flow = createFlowStore(client, { single: true, queue, queued })
+	await flow.openSession("s1")
+	const waiting = [{ key: "q1", message: "One" }, { key: "q2", message: "Two" }]
+	const list = async (items = waiting) => {
+		queued.value = [...items]
+		await settle()
+	}
+	await list()
+	const rows = () => flow.state.queued.map((item) => !!item.steering)
+	const press = (at) => flow.sendQueued(flow.state.queued[at])
+
+	const taken = press(0)
+	assert.deepEqual(rows(), [true, false])
+	await list() // a read from before the press
+	assert.deepEqual(rows(), [true, false])
+	answer(true)
+	await taken
+	await list() // and one that was under way at the answer
+	assert.deepEqual(rows(), [true, false])
+
+	const refused = press(1)
+	assert.deepEqual(rows(), [true, true])
+	refuse(new Error("offline"))
+	await refused
+	assert.deepEqual(rows(), [true, false])
+
+	// the host answered and left it waiting: its own list has the last word
+	await list()
+	assert.deepEqual(rows(), [false, false])
+
+	// a press that ends a turn waiting on a card steers nothing
+	flow.state.conversation.pendingApproval = { seq: 2, calls: [{ id: "c1" }], answers: {} }
+	const ended = press(0)
+	assert.deepEqual(rows(), [false, false])
+	answer(true)
+	await ended
+	flow.detach()
+})
+
+test("a host is told what the pressed button said, and a steer that finds a card open waits again", async () => {
+	const client = hostClient([])
+	client.entries = running
+	const queued = ref([{ key: "q1", message: "One" }])
+	const presses = []
+	const queue = { sendNow: async (key, mode) => presses.push(mode) }
+	const flow = createFlowStore(client, { single: true, queue, queued })
+	await flow.openSession("s1")
+	await settle()
+	const rows = () => flow.state.queued.map((item) => !!item.steering)
+	const press = async () => {
+		await flow.sendQueued(flow.state.queued[0])
+		await settle()
+		return [presses.pop(), ...rows()]
+	}
+	const conversation = () => flow.state.conversation
+	const card = { seq: 2, calls: [{ id: "c1" }], answers: {} }
+
+	conversation().subagents = { c1: { pendingApproval: card } }
+	assert.deepEqual(await press(), ["steer", true])
+
+	// the server had a card this page had not heard of: it left the message queued
+	conversation().pendingApproval = card
+	await settle()
+	assert.deepEqual(rows(), [false])
+	assert.deepEqual(await press(), ["now", false])
+	conversation().pendingApproval = null
+	await settle()
+	assert.deepEqual(rows(), [false])
+
+	Object.assign(conversation(), { running: false, subagents: {} })
+	assert.deepEqual(await press(), ["steer", false])
+	flow.detach()
+})
+
+test("a host is told how a message goes, and a steered one stays in sight until the turn holds its words", async () => {
+	const calls = []
+	const read = step({ type: "user_message", seq: 4, content: "Skip the closed ones\n\nAnd the drafts" })
+	const client = hostClient(calls)
+	client.entries = running
+	client.stream = () => pacedStream([read])
+	const queued = ref([])
+	const queue = {
+		async send(sid, message, ids, mode) {
+			calls.push([message, mode])
+			return { status: mode === "steer" ? "steered" : "queued" }
+		},
+		async sendNow(key) {
+			calls.push(["sendNow", key])
+			return true
+		},
+	}
+	// `steers: false`: without a mode, a message waits
+	const flow = createFlowStore(client, { single: true, steers: false, queue, queued })
+	await flow.openSession("s1")
+	await settle()
+	const rows = () => flow.state.queued.map((item) => [item.label, !!item.steering])
+
+	await flow.send("And the drafts", [], "queue")
+	await flow.send("Unsaid")
+	await flow.send("Skip the closed ones", [], "steer")
+	assert.deepEqual(calls.splice(0), [["And the drafts", "queue"], ["Unsaid", "queue"], ["Skip the closed ones", "steer"]])
+	// the host has not listed it yet
+	assert.deepEqual(rows(), [["Skip the closed ones", true]])
+
+	const waiting = { key: "q1", message: "And the drafts" }
+	const steered = { key: "q2", message: "Skip the closed ones", steering: true }
+	// words inside a line of what the turn read are not this message
+	const other = { key: "q3", message: "the drafts", steering: true }
+	queued.value = [waiting, steered, other]
+	await settle()
+	assert.deepEqual(rows(), [["And the drafts", false], ["Skip the closed ones", true], ["the drafts", true]])
+
+	await flow.sendQueued(flow.state.queued[0])
+	assert.deepEqual(calls.splice(0), [["sendNow", "q1"]])
+	queued.value = [{ ...waiting, steering: true }, steered, other]
+	await settle()
+	assert.equal(flow.state.queued.length, 3)
+
+	// two that went in together are one message of the turn's
+	read.open()
+	await read.done
+	await settle()
+	assert.deepEqual(rows(), [["the drafts", true]])
+
+	flow.state.conversation.compacting = true
+	await flow.send("While it compacts", [], "steer")
+	assert.deepEqual(calls, [["While it compacts", "queue"]])
+	flow.detach()
+})
+
+test("a steered message the host lists after a reload is hidden only once the thread holds it as steered", async () => {
+	const client = hostClient([])
+	client.entries = async () => ({
+		entries: [
+			{ type: "run_started", seq: 1 },
+			{ type: "user_message", seq: 2, content: "Go on" },
+			{ type: "user_message", seq: 3, content: "Skip the closed ones" },
+		],
+		latest_seq: 3,
+	})
+	const queued = ref([
+		{ key: "a", message: "Skip the closed ones", steering: true },
+		// the turn's own words, said again: not read yet
+		{ key: "b", message: "Go on", steering: true },
+	])
+	const flow = createFlowStore(client, { single: true, queue: {}, queued })
+	await flow.openSession("s1")
+	await settle()
+	assert.deepEqual(flow.state.queued.map((item) => item.label), ["Go on"])
+	flow.detach()
+})
+
+test("without a host's queue, a steered message the turn has not read outlives a reload, and waits once it cannot be read", async (t) => {
+	const saved = new Map()
+	globalThis.sessionStorage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) }
+	t.after(() => delete globalThis.sessionStorage)
+	const calls = []
+	const client = hostClient(calls)
+	client.entries = running
+	client.run = async (sid, message) => {
+		calls.push(["run", message])
+		return { status: "steered", from_seq: 1 }
+	}
+	const open = async () => {
+		const flow = createFlowStore(client, { storageKey: "steer" })
+		await flow.openSession("s1")
+		await settle()
+		return flow
+	}
+	const steering = (flow) => flow.state.conversation.steering.map((item) => item.text)
+	const queued = (flow) => flow.state.queued.map((item) => item.label)
+
+	const first = await open()
+	await first.send("Later", [], "queue")
+	await first.send("Now", [], "steer")
+	await settle()
+	assert.deepEqual(calls.filter(([kind]) => kind === "run"), [["run", "Now"]])
+	assert.deepEqual([steering(first), queued(first)], [["Now"], ["Later"]])
+	first.detach()
+
+	const reloaded = await open()
+	assert.deepEqual([steering(reloaded), queued(reloaded)], [["Now"], ["Later"]])
+	reloaded.detach()
+
+	// the run stopped while the page was away: nothing is sent on its own
+	client.entries = async () => ({
+		entries: [{ type: "run_started", seq: 1 }, { type: "run_ended", seq: 2, reason: "aborted" }],
+		latest_seq: 2,
+	})
+	const after = await open()
+	assert.deepEqual([steering(after), queued(after)], [[], ["Now", "Later"]])
+	assert.equal(calls.filter(([kind]) => kind === "run").length, 1)
+	after.detach()
+})
+
+// the Flow server says which row the steer followed; a Frappe site's answer has no such number
+for (const reply of [{ status: "steered", from_seq: 1 }, { status: "steered", run: "r1" }])
+	test(`a steer whose run stopped before the server answered waits in the queue (${Object.keys(reply).join()})`, async () => {
+		const stopped = step({ type: "run_ended", seq: 2, reason: "aborted" })
+		const client = hostClient([])
+		client.entries = running
+		let answer
+		client.run = () => new Promise((resolve) => (answer = resolve))
+		client.stream = () => pacedStream([stopped])
+		const flow = createFlowStore(client)
+		await flow.openSession("s1")
+
+		const sent = flow.send("Now", [], "steer")
+		await settle()
+		stopped.open()
+		await stopped.done
+		answer(reply)
+		await sent
+		assert.deepEqual(flow.state.conversation.steering, [])
+		assert.deepEqual(flow.state.queued.map((item) => item.label), ["Now"])
+		flow.detach()
+	})
+
+// a tab's sessionStorage, which keeps what is written to it
+function tabStorage(t) {
+	const saved = new Map()
+	globalThis.sessionStorage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) }
+	t.after(() => delete globalThis.sessionStorage)
+}
+
+// where a message is: the bubbles under the turn, then the waiting rows
+const places = (flow) => [flow.state.conversation.steering.map((item) => item.text), flow.state.queued.map((item) => item.label)]
+
+test("a steer still on its way when the chat is left ends up in one place, sent once", async (t) => {
+	for (const [outcome, stopped, there] of [
+		["refused", false, [[], ["Now"]]],
+		["refused", true, [[], ["Now"]]],
+		["steered", false, [["Now"], []]],
+		["steered", true, [[], ["Now"]]],
+		["started", true, [[], []]],
+	]) {
+		const label = `${outcome}${stopped ? ", the turn stopped" : ""}`
+		tabStorage(t)
+		let over = false
+		const calls = []
+		const client = hostClient(calls)
+		client.entries = async (sid) => {
+			if (sid !== "s1") return { entries: [], latest_seq: 0 }
+			const rows = [{ type: "run_started", seq: 1 }]
+			if (over) rows.push({ type: "run_ended", seq: 2, reason: "aborted" })
+			return { entries: rows, latest_seq: rows.length }
+		}
+		let answer
+		let refuse
+		client.run = (sid, message) => {
+			calls.push(["run", message])
+			return new Promise((resolve, reject) => ([answer, refuse] = [resolve, reject]))
+		}
+		const flow = createFlowStore(client)
+		await flow.openSession("s1")
+		const sent = flow.send("Now", [], "steer")
+		await settle()
+		await flow.openSession("s2")
+		over = stopped
+		await flow.openSession("s1")
+		await settle()
+		if (outcome === "refused") refuse(new Error("offline"))
+		else answer({ status: outcome })
+		await sent
+		await settle()
+		assert.deepEqual(places(flow), there, label)
+		assert.equal(calls.filter(([kind]) => kind === "run").length, 1, label)
+		flow.detach()
+	}
+})
+
+test("a message a turn took as steered after its chat was left is held for the return", async (t) => {
+	tabStorage(t)
+	let over = false
+	const client = hostClient([])
+	client.entries = async (sid) => ({
+		entries: over && sid === "s1" ? [{ type: "run_started", seq: 1 }, { type: "run_ended", seq: 2, reason: "aborted" }] : [],
+		latest_seq: over && sid === "s1" ? 2 : 0,
+	})
+	let answer
+	client.run = () => new Promise((resolve) => (answer = resolve))
+	const flow = createFlowStore(client)
+	await flow.openSession("s1")
+	// this tab saw nothing run; another's turn takes it
+	const sent = flow.send("Now")
+	await settle()
+	await flow.openSession("s2")
+	answer({ status: "steered" })
+	await sent
+	over = true
+	await flow.openSession("s1")
+	await settle()
+	assert.deepEqual(places(flow), [[], ["Now"]])
+	flow.detach()
+})
+
+test("a message answered as steered after its chat was left and reopened is shown once, beside the rest", async (t) => {
+	tabStorage(t)
+	const client = hostClient([])
+	let answer
+	client.run = async (sid, message) =>
+		message === "First" ? { status: "steered" } : new Promise((resolve) => (answer = resolve))
+	const flow = createFlowStore(client)
+	await flow.openSession("s1")
+	const sent = flow.send("Second")
+	await settle()
+	client.entries = running
+	await flow.openSession("s2")
+	await flow.openSession("s1")
+	await flow.send("First", [], "steer")
+	await settle()
+	answer({ status: "steered" })
+	await sent
+	await settle()
+	assert.deepEqual(places(flow), [["First", "Second"], []])
+	flow.detach()
+})
+
+test("reloading a chat whose waiting row was just taken back does not bring it back", async (t) => {
+	tabStorage(t)
+	const client = hostClient([])
+	client.entries = running
+	const flow = createFlowStore(client)
+	await flow.openSession("s1")
+	await flow.send("Later", [], "queue")
+	await settle()
+	flow.state.queued.splice(0)
+	await flow.openSession("s1")
+	await settle()
+	assert.deepEqual(places(flow), [[], []])
+	flow.detach()
+})
+
+test("after a reload, a steer whose run has ended waits though another turn runs, unless the thread holds it", async (t) => {
+	tabStorage(t)
+	const client = hostClient([])
+	client.entries = running
+	client.run = async () => ({ status: "steered" })
+	const first = createFlowStore(client)
+	await first.openSession("s1")
+	await first.send("Read", [], "steer")
+	await first.send("Unread", [], "steer")
+	await settle()
+	first.detach()
+
+	client.entries = async () => ({
+		entries: [
+			{ type: "run_started", seq: 1 },
+			{ type: "user_message", seq: 2, content: "Go on" },
+			{ type: "user_message", seq: 3, content: "Read" },
+			{ type: "run_ended", seq: 4, reason: "aborted" },
+			{ type: "run_started", seq: 5 },
+		],
+		latest_seq: 5,
+	})
+	const reloaded = createFlowStore(client)
+	await reloaded.openSession("s1")
+	assert.deepEqual(places(reloaded), [[], ["Unread"]])
+	reloaded.detach()
+})
+
+test("the chats open in one tab keep each other's waiting and steered messages across a reload", async (t) => {
+	tabStorage(t)
+	const client = hostClient([])
+	client.entries = running
+	client.run = async () => ({ status: "steered" })
+	const open = async (sid, options = {}) => {
+		const flow = createFlowStore(client, { storageKey: "tab", ...options })
+		await flow.openSession(sid)
+		await settle()
+		return flow
+	}
+	// an app keeps the pages it opened, each with a store of its own; one with a queue on its server too
+	const one = await open("s1")
+	const two = await open("s2")
+	const hosted = await open("s3", { queue: {}, queued: ref([]) })
+	await one.send("Steered in one", [], "steer")
+	await one.send("Waiting in one", [], "queue")
+	await settle()
+	await two.send("Waiting in two", [], "queue")
+	await two.send("Steered in two", [], "steer")
+	hosted.state.queued = [{ key: "h", message: "The host's", attachments: [] }]
+	await settle()
+	for (const flow of [one, two, hosted]) flow.detach()
+
+	assert.deepEqual(places(await open("s1")), [["Steered in one"], ["Waiting in one"]])
+	assert.deepEqual(places(await open("s2")), [["Steered in two"], ["Waiting in two"]])
 })
 
 test("a waiting message holds staged files: taken back it drops them, and it outlives a reload", async (t) => {
@@ -2019,4 +2579,325 @@ test("a compaction takes steering away as soon as it's asked for; a refused one 
 
 test("a chat font weight saved before the choices changed takes the nearest one, and none the default", () => {
 	assert.deepEqual([300, 450, 500, 360, undefined].map(chatFontWeight), [360, 420, 500, 360, 420])
+})
+
+test("a chat opened by pages holds its last runs, takes the runs before on request, and keeps its totals whole", async () => {
+	// ten runs of a message, a reply and a report of 2 cost each
+	const log = []
+	for (let run = 1; run <= 10; run++) {
+		const seq = log.length
+		log.push(
+			{ seq: seq + 1, type: "run_started", run_id: `r${run}` },
+			{ seq: seq + 2, type: "user_message", content: `question ${run}`, ts: run },
+			{ seq: seq + 3, type: "assistant_message", content: [{ type: "text", text: `answer ${run}` }], ts: run },
+			{ seq: seq + 4, type: "usage", input_tokens: 10, output_tokens: 5, cost: 2 },
+			{ seq: seq + 5, type: "run_ended", reason: "done" },
+		)
+	}
+	const calls = []
+	const client = {
+		async session() {
+			return { session_id: "s1", model: "m", latest_seq: log.length }
+		},
+		async entriesPage(sid, limit, before = null, reach = null) {
+			calls.push([limit, before, reach])
+			const rows = log.filter((row) => before === null || row.seq < before)
+			const starts = rows.map((row, i) => (row.type === "run_started" ? i : -1)).filter((i) => i >= 0)
+			let cut = limit < starts.length ? starts[starts.length - limit] : 0
+			if (reach !== null) cut = Math.min(cut, starts.filter((i) => rows[i].seq <= reach).at(-1) ?? 0)
+			const left = rows.slice(0, cut)
+			const spent = { input_tokens: 0, output_tokens: 0, cost: 0 }
+			for (const row of left.filter((row) => row.type === "usage")) {
+				spent.input_tokens += row.input_tokens
+				spent.output_tokens += row.output_tokens
+				spent.cost += row.cost
+			}
+			return { entries: rows.slice(cut), earlier: cut > 0, skipped: { usage: spent }, latest_seq: log.length }
+		},
+		stream() {
+			return { close() {}, async *[Symbol.asyncIterator]() {} }
+		},
+	}
+	const flow = createFlowStore(client, { page: 3 })
+	const said = () => flow.state.conversation.entries.filter((row) => row.type === "user_message").map((row) => row.content)
+	await flow.openSession("s1")
+	assert.deepEqual(said(), ["question 8", "question 9", "question 10"])
+	assert.equal(flow.state.earlier.more, true)
+	// the chat's totals are of the whole chat, whatever is held
+	assert.equal(flow.state.conversation.usage.cost, 20)
+	assert.equal(flow.state.conversation.usage.input, 100)
+
+	// a page asked twice at once comes once, and joins the rows in order
+	await Promise.all([flow.loadEarlier(), flow.loadEarlier()])
+	assert.deepEqual(said(), ["question 5", "question 6", "question 7", "question 8", "question 9", "question 10"])
+	assert.equal(flow.state.conversation.usage.cost, 20)
+	assert.equal(flow.state.conversation.requests.length, 6)
+	assert.deepEqual(calls, [[3, null, null], [3, 36, null]])
+
+	// a turn far back is asked for: one request reaches it, and the thread is told once its rows are held
+	await flow.showTurn(2)
+	assert.equal(flow.state.jump.ready, true)
+	assert.equal(flow.state.jump.turn, "turn:2")
+	assert.deepEqual(said().slice(0, 2), ["question 1", "question 2"])
+	assert.equal(flow.state.earlier.more, false)
+	assert.deepEqual(calls.at(-1), [3, 21, 2])
+	assert.equal(flow.state.conversation.usage.cost, 20)
+	assert.equal(await flow.loadEarlier(), false) // nothing is before the first run
+
+	// a host that does not page (no `page`) takes the whole log in one read
+	const whole = createFlowStore({ ...client, async entries() { return { entries: log, latest_seq: log.length } } })
+	await whole.openSession("s1")
+	assert.equal(whole.state.conversation.entries.filter((row) => row.type === "user_message").length, 10)
+	assert.equal(whole.state.earlier.more, false)
+})
+
+test("a message sent while a run goes shows as queued at once, before the host's queue has taken it in", async () => {
+	let taken
+	const queue = {
+		send: () => new Promise((resolve) => (taken = resolve)),
+		change: async () => true,
+		remove: async () => true,
+		sendNow: async () => true,
+		stop: async () => true,
+	}
+	const flow = createFlowStore({}, { queue, queued: ref([]) })
+	flow.state.sessionId = "s1"
+	flow.state.conversation.running = true
+	const sent = flow.send("and the commits too")
+	await new Promise((resolve) => setTimeout(resolve))
+	assert.equal(flow.state.queued.length, 1)
+	assert.equal(flow.state.queued[0].label, "and the commits too")
+	assert.equal(flow.state.queued[0].pending, true)
+	taken({ status: "queued" })
+	assert.equal(await sent, true)
+	assert.equal(flow.state.queued.length, 0) // the host's own list is the one shown from here
+})
+
+test("a message whose bubble is in the thread is not also listed as queued, until the host says it waits", async () => {
+	let answer
+	const queued = ref([])
+	const queue = { send: () => new Promise((resolve) => (answer = resolve)) }
+	const flow = createFlowStore({}, { single: true, queue, queued })
+	flow.state.sessionId = "s1"
+	const rows = () => flow.state.queued.map((item) => item.key)
+	const list = async (...keys) => {
+		queued.value = keys.map((key) => ({ key, message: "Look again" }))
+		await settle()
+	}
+
+	await list("older")
+	const sent = flow.send("Look again")
+	await settle()
+	// the host lists it while it hands it over; the same words that waited before stay
+	await list("older", "q1")
+	assert.equal(flow.state.conversation.sending.length, 1)
+	assert.deepEqual(rows(), ["older"])
+	flow.state.conversation.sending.shift() // the log has it
+	answer({ status: "started" })
+	await sent
+	await list("older", "q1") // a read that began before
+	assert.deepEqual(rows(), ["older"])
+	await list("older")
+
+	const waits = flow.send("Look again")
+	await settle()
+	await list("older", "q2")
+	assert.deepEqual(rows(), ["older"])
+	answer({ status: "queued" }) // another tab's turn was first
+	await waits
+	assert.equal(flow.state.conversation.sending.length, 0)
+	assert.deepEqual(rows(), ["older", "q2"])
+	flow.detach()
+})
+
+test("a host that keeps an equal list the same array has its reads counted", async () => {
+	const queued = ref([])
+	const reads = ref(0)
+	let answer
+	const queue = { reads: () => reads.value, send: () => new Promise((resolve) => (answer = resolve)), sendNow: async () => true }
+	const flow = createFlowStore({}, { single: true, queue, queued })
+	flow.state.sessionId = "s1"
+	const rows = () => flow.state.queued.map((item) => [item.key, Boolean(item.steering)])
+	const read = async (list = queued.value) => {
+		queued.value = list
+		reads.value++
+		await settle()
+	}
+
+	// started before any read listed it: the same words sent again are another message
+	const first = flow.send("go on")
+	await settle()
+	flow.state.conversation.sending.shift()
+	flow.state.conversation.running = true
+	answer({ status: "started" })
+	await first
+	const second = flow.send("go on")
+	await settle()
+	await read([{ key: "q2", message: "go on" }])
+	assert.deepEqual(rows(), [["q2", false]])
+	answer({ status: "queued" })
+	await second
+	assert.deepEqual(rows(), [["q2", false]])
+
+	// a steer the host did not take: the row waits again
+	await flow.sendQueued(flow.state.queued[0])
+	assert.deepEqual(rows(), [["q2", true]])
+	await read()
+	await read()
+	assert.deepEqual(rows(), [["q2", false]])
+
+	// a read with nothing new leaves the rows as they are
+	const before = flow.state.queued
+	await read()
+	assert.equal(flow.state.queued, before)
+	flow.detach()
+})
+
+test("a turn asked for while a page is loading waits for it, and a page that fails is asked again only on request", async () => {
+	const log = []
+	for (let run = 1; run <= 10; run++) {
+		const seq = log.length
+		log.push(
+			{ seq: seq + 1, type: "run_started", run_id: `r${run}` },
+			{ seq: seq + 2, type: "user_message", content: `question ${run}`, ts: run },
+			{ seq: seq + 3, type: "run_ended", reason: "done" },
+		)
+	}
+	let slow = 0
+	let fail = false
+	let asked = 0
+	const client = {
+		async session() {
+			return { session_id: "s1", model: "m", latest_seq: log.length }
+		},
+		async entriesPage(sid, limit, before = null, reach = null) {
+			asked++
+			if (fail) throw new Error("down")
+			if (slow) await new Promise((resolve) => setTimeout(resolve, slow))
+			const rows = log.filter((row) => before === null || row.seq < before)
+			const starts = rows.map((row, i) => (row.type === "run_started" ? i : -1)).filter((i) => i >= 0)
+			let cut = limit < starts.length ? starts[starts.length - limit] : 0
+			if (reach !== null) cut = Math.min(cut, starts.filter((i) => rows[i].seq <= reach).at(-1) ?? 0)
+			return { entries: rows.slice(cut), earlier: cut > 0, skipped: { usage: {} }, latest_seq: log.length }
+		},
+		stream() {
+			return { close() {}, async *[Symbol.asyncIterator]() {} }
+		},
+	}
+	const flow = createFlowStore(client, { page: 3 })
+	await flow.openSession("s1")
+	slow = 40
+	const paging = flow.loadEarlier()
+	await flow.showTurn(2)
+	await paging
+	assert.equal(flow.state.jump.ready, true)
+	assert.ok(flow.state.conversation.entries.some((row) => row.seq === 2), "the turn's message is held")
+
+	// a failed page says so by returning false and leaves the chat as it was: nothing asks again by itself
+	slow = 0
+	const again = createFlowStore(client, { page: 3 })
+	await again.openSession("s1")
+	assert.equal(again.state.earlier.more, true)
+	// a new chat has no earlier turns of the one left
+	again.startNewChat()
+	assert.deepEqual([again.state.earlier.more, again.state.jump], [false, null])
+	await again.openSession("s1")
+	const held = again.state.conversation.entries.length
+	fail = true
+	asked = 0
+	assert.equal(await again.loadEarlier(), false)
+	assert.equal(asked, 1)
+	assert.equal(again.state.conversation.entries.length, held)
+	assert.equal(again.state.earlier.loading, false)
+})
+
+test("a host may answer before the turn begins: the message stays in the thread until its turn has it, or the host says it waits", async () => {
+	const queued = ref([])
+	const stops = []
+	let answer
+	const queue = {
+		send: () => new Promise((resolve) => (answer = resolve)),
+		stop: async (sid, turn) => void stops.push(turn),
+	}
+	const flow = createFlowStore({}, { single: true, queue, queued })
+	flow.state.sessionId = "s1"
+	const list = async (...rows) => {
+		queued.value = rows
+		await settle()
+	}
+	const row = (key, waits) => ({ key, message: "Look again", waits })
+	const drawn = () => [flow.state.conversation.sending.length, flow.state.queued.length]
+
+	// however often the host lists it on its way, it is drawn once, in the thread
+	const first = flow.send("Look again")
+	await settle()
+	answer({ status: "started", key: "q1" })
+	await first
+	for (let i = 0; i < 4; i++) {
+		await list(row("q1", false))
+		assert.deepEqual(drawn(), [1, 0])
+	}
+	// a stop names it, and the host holds it: from the thread to the list
+	await flow.abort()
+	assert.deepEqual(stops, [{ message: "q1" }])
+	await list(row("q1", true))
+	assert.deepEqual(drawn(), [0, 1])
+	await list()
+
+	// a stop pressed before the answer waits for it
+	const second = flow.send("Look again")
+	await settle()
+	const stopped = flow.abort()
+	await settle()
+	assert.equal(stops.length, 1)
+	answer({ status: "started", key: "q2" })
+	await Promise.all([second, stopped])
+	assert.deepEqual(stops.at(-1), { message: "q2" })
+
+	// once the log says which run goes, a stop names that
+	Object.assign(flow.state.conversation, { running: true, startedRun: "r2" })
+	await flow.abort()
+	assert.deepEqual(stops.at(-1), { run: "r2" })
+})
+
+test("a stop pressed on a message that could not be sent stops nothing", async () => {
+	const stops = []
+	let refuse
+	const queue = { send: () => new Promise((_, reject) => (refuse = reject)), stop: async (...given) => void stops.push(given) }
+	const flow = createFlowStore({}, { single: true, queue, queued: ref([]) })
+	flow.state.sessionId = "s1"
+	const sent = flow.send("Look again")
+	await settle()
+	const stopped = flow.abort()
+	refuse(new Error("away"))
+	assert.equal(await sent, false)
+	await stopped
+	assert.deepEqual(stops, [])
+})
+
+test("a message sent after a rewind stays in the thread while the rewound chat loads again, and once its turn has it", async () => {
+	const words = (seq, content) => [{ seq: seq - 1, type: "run_started", run_id: `r${seq}` }, { seq, type: "user_message", content }]
+	for (const [begun, drawn, byHost] of [[false, 1], [true, 0], [false, 1, true], [true, 0, true]]) {
+		let push
+		const events = [new Promise((resolve) => (push = resolve))]
+		let log = [...words(2, "hi"), { seq: 3, type: "run_ended", reason: "done" }]
+		const client = {
+			...hostClient([]),
+			entries: async () => ({ entries: log, latest_seq: log.at(-1).seq }),
+			stream: () => ({ close() {}, async *[Symbol.asyncIterator]() { if (events.length) yield await events.shift() } }),
+		}
+		const queued = ref([])
+		const queue = { send: async () => ({ status: "started", key: "q1" }) }
+		const flow = createFlowStore(client, { queue, queued, skillsEnabled: false, requireCwd: false })
+		await flow.openSession("s1")
+		await flow.send("hi")
+		queued.value = [{ key: "q1", message: "hi", waits: false }]
+		if (begun) log = [...log, { seq: 4, type: "rewind", target_seq: 3 }, ...words(6, "hi")]
+		// the stream brings the rewind, or the host that asked for it loads the chat itself
+		if (byHost) await flow.openSession("s1", { quiet: true })
+		else push({ seq: 4, type: "rewind", target_seq: 0 })
+		for (let i = 0; i < 5; i++) await settle()
+		assert.equal(flow.state.loading, false)
+		assert.deepEqual([flow.state.conversation.sending.length, flow.state.queued.length], [drawn, 0])
+	}
 })

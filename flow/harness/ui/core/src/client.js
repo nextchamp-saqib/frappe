@@ -117,6 +117,11 @@ export class DaemonClient {
 	entries(sid) {
 		return this.request("GET", `/sessions/${enc(sid)}/entries`)
 	}
+	// the last `limit` runs of the chat, or those before the row `before`, back to the run of the row `reach`
+	entriesPage(sid, limit, before = null, reach = null) {
+		const params = { limit, ...(before ? { before } : {}), ...(reach ? { reach } : {}) }
+		return this.request("GET", `/sessions/${enc(sid)}/entries`, { params })
+	}
 	// the explorer calls, keyed by the browsed cwd: one directory level, a
 	// file-name search, and a file's text content
 	listFiles(cwd, path = "") {

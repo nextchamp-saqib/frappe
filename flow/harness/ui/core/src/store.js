@@ -1,4 +1,4 @@
-import { reactive, watch } from "vue"
+import { reactive, ref, watch } from "vue"
 
 import { FlowAPIError } from "./client.js"
 import { CHAT_FONT_SIZE, CHAT_FONT_WEIGHT, chatFontWeight, layout } from "./layout.js"
@@ -95,10 +95,56 @@ const COLOR_SCHEMES = ["system", "light", "dark"]
 //                  the turn's key, response text and timestamp as props
 //   listedModel    true when a session-list row's `model` is the chat's current one, so a
 //                  chat being opened shows it before it loads (the daemon's can lag)
+//   steers         true when a message sent during a run joins it, instead of waiting in the queue
+//   queue          a host that keeps the queue on its server, where every tab and a restart see it:
+//                  { send(sid, message, attachmentIds, mode) → { status: "started" | "queued" | "steered", key },
+//                  change(key, message), remove(key), sendNow(key, mode), stop(sid, turn) → { draft } }.
+//                  Every message then goes through `send`, `mode` being "queue" (for the turn's end) or
+//                  "steer" (into the turn going). `sendNow` takes a waiting one, `mode` being what its button
+//                  said: "steer" (into the turn going, or a turn of its own when none is; it stays waiting
+//                  where a card is open after all) or "now" (end the turn that waits on a card and send it).
+//                  The host says when a waiting one goes, and `stop` may hand back the words of the turn it
+//                  ended: `turn` names it, as { run }, the daemon's id of the run going, or as { message }, the `key`
+//                  that `send` gave a message whose turn has not begun in the thread. No other turn is to end.
+//                  "started" may come before the turn begins: the message then stays in the thread until the
+//                  turn has it, or until the host lists it with `waits`. `reads()`, if given, is a reactive count of its reads of `queued`, for a host that keeps
+//                  the same array when a read brings nothing new
+//   queued         with `queue`: a ref of the host's waiting messages, [{ key, message, attachments,
+//                  steering, waits }]; `steering` for one handed to the running turn, shown until it reads it;
+//                  `waits` false for one on its way to start a turn, true for one that is not, or not any more
+//   single         true where the page keeps one conversation: one that fails to open stays, with
+//                  state.unopened set, and no message ever starts another
+//   thingView      a component that draws a thing of the host's in the thread, from `thing`
+//   timeZone       a time zone name ("Asia/Kolkata"): the times in the thread are read in it, not in the browser's
+//   openSource     (source) => opens what sent a message that is not the user's
+//   sourceLine     (source, ts) => the one line over words a host wrote for the agent (a source with `text`),
+//                  saying what they are and when; the source's own `line` when it answers nothing.
+//                  It also words the plain line of a source with no text, so a host can leave out
+//                  what the page around it says already
+//   sourceOpens    (source) => true where the host's `openSource` can open what a source with `text` is about: its
+//                  line then opens that, and a chevron beside it opens the words
+//   reading        compact rows, each with its own box. A host can pass arrange(items, { open, going, last, unseen, replaced, folded })
+//                  to useThreadItems and draw a kind with ThreadRows' row-<kind> slot ({ item, active }).
+//                  A thing with `lead` opens the thread; one with `joins` belongs to the turn above it and
+//                  stands close. A host with a list of its own gives `ThreadRows` the rows of `useThreadItems` laid out its way,
+//                  each with `turn` (what it belongs to: rows of one stand close, else the gap between turns), `inset` (inside an open
+//                  line, smaller and indented) and `ended` (nothing goes on in that turn: the live line below stands apart from it).
+//                  An `earlier` row may have its own `label`. An `overlay` takes no space.
+//   drawsThing     (thing) => false for one the host can no longer draw: its call is then an ordinary step
+//   sourceHidden   (source) => true for a line the host says elsewhere
+//                  With `reading`, `sourceLine` may return { text, link, ext, icon, tone, hover, stands, lead,
+//                  gist, words }: `link` is the part that opens, under `sourceOpens`; `hover` is the title of
+//                  `link` or `lead`; `stands` keeps the line a row of its own. `lead` is a link before the
+//                  text that calls `openSource`, whatever `sourceOpens` says. `gist` follows the text as
+//                  ": gist", cut off with the line, and goes while the line is open. `words` is Markdown the
+//                  line opens to: all of the line but `lead` is then that press, and `link` is only text in it
+//                  A message's source may carry `also`, further sources of its shape: each with a `line` is a line of
+//                  its own, without `text` and `more`, so it opens only to `words`
+//   rewind         false where the agent cannot take a conversation back
 //   colorScheme    frappe-ui's useColorScheme(), for a host whose daemon keeps the theme
 //                  with the other settings
 export function createFlowStore(client, options = {}) {
-	const capabilities = { rewind: typeof client.rewind === "function" }
+	const capabilities = { rewind: typeof client.rewind === "function" && options.rewind !== false }
 	options = {
 		requireCwd: true,
 		storageKey: "flow.ui",
@@ -114,6 +160,7 @@ export function createFlowStore(client, options = {}) {
 		workspace: `${options.storageKey}.workspace`,
 		presets: `${options.storageKey}.presets`,
 		queue: `${options.storageKey}.queue`,
+		steering: `${options.storageKey}.steering`,
 		synced: `${options.storageKey}.synced`,
 	}
 	// theme lives in frappe-ui's useColorScheme (localStorage "theme"), not here; a host whose
@@ -167,8 +214,12 @@ export function createFlowStore(client, options = {}) {
 		tools: [], // what the daemon lets a session enable: { name, description, extension }
 		skills: [],
 		loading: false,
+		unopened: false, // the one conversation of a `single` page could not be opened
+		// a chat opened by pages (`options.page` runs a page): whether runs before the ones held remain, and a page is on its way
+		earlier: { more: false, loading: false },
+		jump: null, // { turn, seq, n, ready }: the turn a find or a link asks the thread to show; `ready` once its rows are held
 		toast: null,
-		draft: null, // { text, attachments } handed to the composer after rewind
+		draft: null, // { text, attachments } handed to the composer; with `keep`, it joins what the box holds
 		codeRefs: [], // { path, rel, start, end } selections queued for the next message
 		quotes: [], // thread selections ("Add to chat") quoted under the next message
 		// right panel; tabs are typed, keyed by `path` (browser/terminal later) —
@@ -200,24 +251,40 @@ export function createFlowStore(client, options = {}) {
 	const sentPreviews = new Map()
 	let queueCount = 0 // keys the queue's rows
 	let lastRunEnd = null // the open session's latest run_ended reason
-	// waiting messages, as { message, attachments, afterSeq }, of the sessions not open right now
-	const heldBySession = reactive(new Map(Object.entries(readJSON(keys.queue, {}, globalThis.sessionStorage))))
-	// This tab keeps every session's waiting messages across a reload; sessionStorage, so
-	// other tabs don't send them too (a duplicated tab starts with a copy, though).
-	watch(
-		() => {
-			const all = Object.fromEntries(heldBySession)
-			if (state.sessionId && state.queued.length) all[state.sessionId] = state.queued.map(waitingRecord)
-			return JSON.stringify(all)
-		},
-		(json) => {
-			try {
-				sessionStorage.setItem(keys.queue, json)
-			} catch {
-				// storage blocked: the queue still lasts until the page goes
-			}
-		},
-	)
+	// waiting messages, as { message, attachments, afterSeq }; a host's queue is on its server
+	const queueKept = keptInTab(keys.queue, () => (options.queue ? [] : state.queued.map(waitingRecord)))
+	// Flow's own steering the running turn has yet to read, kept like the queue: the daemon logs a steered
+	// message only once it is read, so a reload would otherwise lose sight of it
+	const steeringKept = keptInTab(keys.steering, () => (options.queue ? [] : state.conversation.steering.map(steeredRecord)))
+	const answering = new Set() // keys of the steers whose call has not answered
+	let lastRunEndSeq = 0 // of a run that did not pause
+	// A host's own queue is the one shown, whichever session it is for: its list, less the steered messages the
+	// running turn has read, then those it has not listed yet, so that nothing sent is out of sight on the way
+	let hosted = [] // the host's list, as rows
+	const onTheWay = reactive([]) // rows for messages sent from here that the host's list does not hold yet
+	const since = new Map() // a listed key → the chat's latest seq when it was first seen waiting or steered from here
+	const asBubbles = [] // sent from here into a turn of their own, so in the thread: { message, attachments, pending, key, answered, lists }, their listed key once known
+	const readByTurn = new Set()
+	const pressed = new Map() // a listed key Steer was pressed on → { answered, lists }, counted as for onTheWay
+	if (options.queue) {
+		watch(
+			() => [options.queued?.value ?? [], options.queue.reads?.()],
+			([items], [before] = []) => {
+				if (items !== before) readHostQueue(items)
+				else if (countList()) showHostQueue()
+			},
+			{ immediate: true },
+		)
+		watch(
+			() => [
+				state.sessionId,
+				state.conversation.entries.length,
+				state.conversation.steeredSeqs.length,
+				state.conversation.pendingApproval,
+			],
+			showHostQueue,
+		)
+	}
 	let loadingSkills = null // { key, promise }
 	let loadedSkillsFor = null // key of the list in state.skills
 	let toolsLoading = null // the /tools fetch in flight; a first send waits for it
@@ -519,7 +586,10 @@ export function createFlowStore(client, options = {}) {
 				maximized: ws.maximized,
 				active: ws.active,
 				view: ws.view ?? null,
-				tabs: ws.tabs.map((t) => ({ kind: t.kind, path: t.path, diff: !!t.diff, since: t.since ?? null })),
+				tabs: ws.tabs
+					// an ask opens again from its line
+					.filter((t) => t.kind !== "ask")
+					.map((t) => ({ kind: t.kind, path: t.path, diff: !!t.diff, since: t.since ?? null })),
 			}
 		} else {
 			delete workspaceBySession[sid]
@@ -562,9 +632,54 @@ export function createFlowStore(client, options = {}) {
 		}
 	}
 
+	// What this tab keeps of each session across a reload, `current` being the open one's; sessionStorage, so
+	// other tabs don't send it too (a duplicated tab starts with a copy, though). The chats a page holds share
+	// the key, so each replaces only what it took or wrote itself
+	function keptInTab(key, current) {
+		const left = reactive(new Map()) // session → records, of those not open
+		const takes = ref(0)
+		let touched = new Set()
+		const stored = () => readJSON(key, {}, globalThis.sessionStorage)
+		watch(
+			() => JSON.stringify([state.sessionId, current(), [...left], takes.value]),
+			() => {
+				const all = stored()
+				for (const sid of touched) delete all[sid]
+				touched = new Set()
+				for (const [sid, records] of [...left, [state.sessionId, current()]]) {
+					if (!sid || !records.length) continue
+					all[sid] = records
+					touched.add(sid)
+				}
+				try {
+					sessionStorage.setItem(key, JSON.stringify(all))
+				} catch {
+					// storage blocked: it still lasts until the page goes
+				}
+			},
+		)
+		const of = (sid) => left.get(sid) ?? stored()[sid] ?? []
+		return {
+			of,
+			leave(sid, records) {
+				touched.add(sid)
+				left.set(sid, records)
+			},
+			take(sid) {
+				const records = of(sid)
+				touched.add(sid)
+				takes.value++
+				left.delete(sid)
+				return records
+			},
+		}
+	}
+
 	// `quiet`: a chat the page reopened by itself, not one the user asked for, starts a new chat
 	// without a word when it is gone
-	async function openSession(sid, { sending = [], config = null, quiet = false } = {}) {
+	async function openSession(sid, { sending = null, config = null, quiet = false } = {}) {
+		// the chat that is open loads again, as after a rewind: a message sent since is still on its way
+		sending ??= state.sessionId === sid ? state.conversation.sending.filter((item) => asBubbles.some((one) => one.pending.key === item.key)) : []
 		const own = ++opening
 		closeStream()
 		// a same-session reload (rewind) keeps the open file tabs as they are, and a chat
@@ -589,6 +704,7 @@ export function createFlowStore(client, options = {}) {
 		state.skills = []
 		loadedSkillsFor = null
 		state.conversation = initialConversation()
+		leavePages()
 		// a chat just created knows its model, and a list row's when the host vouches for it;
 		// anything else waits for the load
 		const changing = modelChanges.get(sid)
@@ -598,6 +714,7 @@ export function createFlowStore(client, options = {}) {
 		// a message sent before this session existed is still in flight: its bubble
 		// stays up instead of blinking out while the transcript loads
 		state.conversation.sending = sending
+		state.unopened = false
 		state.loading = true
 		while (modelChanges.has(sid)) await modelChanges.get(sid).promise
 		if (state.sessionId !== sid || own !== opening) return
@@ -610,14 +727,17 @@ export function createFlowStore(client, options = {}) {
 		if (state.sessionId !== sid || own !== opening) return
 		// a chat that failed to load (gone, or not this user's) leaves a blank chat, not one
 		// that can't send; its skills failed for the same reason, said once already
-		if (!info) return startNewChat()
+		if (!info) return notOpened()
 		if (catalog.error) report(catalog.error)
 		// Seed from the active branch, not a raw-log replay: the log also holds
 		// rewind markers and abandoned rows, which must never enter the
 		// transcript (a replayed rewind would trigger an endless reload loop).
-		const seed = await guard(() => client.entries(sid))
+		const seed = await guard(() => (paged() ? client.entriesPage(sid, Math.max(options.page, keptRuns.get(sid) ?? 0)) : client.entries(sid)))
 		if (state.sessionId !== sid || own !== opening) return
-		if (!seed) return startNewChat()
+		if (!seed) return notOpened()
+		held = { from: seed.entries[0]?.seq ?? 0, runs: runsOf(seed.entries) }
+		state.earlier = { more: Boolean(seed.earlier), loading: false }
+		if (seed.skipped) addSkipped(state.conversation.usage, seed.skipped.usage, 1)
 		if (seed.latest_seq > info.latest_seq) info.latest_seq = seed.latest_seq
 		state.session = info
 		// hydrate the restored active tab now that the session's cwd is known
@@ -628,9 +748,23 @@ export function createFlowStore(client, options = {}) {
 		state.conversation.model = info.model
 		state.conversation.reasoningEffort = info.reasoning_effort ?? null
 		state.conversation.contextTokens = info.context_tokens ?? 0
+		// the log's messages take down the bubbles they echo, never one that waits for this load
+		const waiting = state.conversation.sending.filter((item) => item.waits)
+		state.conversation.sending = state.conversation.sending.filter((item) => !item.waits)
 		for (const entry of seed.entries) applyEvent(state.conversation, entry)
+		state.conversation.sending.push(...waiting)
+		// an older message of a rewound chat echoes none sent since: those stay up until the log has their own
+		for (const one of asBubbles) {
+			const held = (item) => item.key === one.pending.key
+			if (!sending.some(held) || state.conversation.sending.some(held) || turnRead(one, one.after, new Map())) continue
+			state.conversation.sending.push(one.pending)
+		}
 		const lastEnded = seed.entries.findLast((entry) => entry.type === "run_ended" && !entry.subagent_id)
 		lastRunEnd = lastEnded?.reason ?? null
+		lastRunEndSeq =
+			seed.entries.findLast((entry) => entry.type === "run_ended" && !entry.subagent_id && entry.reason !== "paused")
+				?.seq ?? 0
+		restoreSteering(sid)
 		syncSubagentTabs()
 		// A trailing model_changed has no usage yet, so fall back to the selected
 		// model's static limit from the session detail response.
@@ -641,9 +775,121 @@ export function createFlowStore(client, options = {}) {
 		startStream(sid, seed.latest_seq)
 		// a run that ran its course after the next waiting message was queued, while this chat
 		// was closed or the page reloaded, still hands it a turn
-		const next = state.queued[0]
+		const next = !options.queue && state.queued[0]
 		if (next && !state.conversation.running && ranItsCourse(lastRunEnd) && lastEnded.seq > next.afterSeq)
 			void sendWaiting(next)
+	}
+
+	// ---- a chat opened by pages: the last runs first, the ones before on request (`options.page` is a page's runs)
+	const paged = () => options.page > 0 && typeof client.entriesPage === "function"
+	let held = { from: 0, runs: 0 } // the first row held, and the runs held
+	// the pages of the chat left behind: no earlier turns to offer, no turn to show
+	function leavePages() {
+		held = { from: 0, runs: 0 }
+		state.earlier = { more: false, loading: false }
+		state.jump = null
+	}
+	const runsOf = (rows) => rows.filter((row) => row.type === "run_started" && !row.subagent_id).length
+	const keptRuns = new Map() // chat → runs held while the reader was away from its end, so that coming back finds the place
+	const addSkipped = (usage, spent, sign) => {
+		usage.input += sign * (spent.input_tokens ?? 0)
+		usage.output += sign * (spent.output_tokens ?? 0)
+		usage.cacheRead += sign * (spent.cache_read_tokens ?? 0)
+		usage.cacheWrite += sign * (spent.cache_write_tokens ?? 0)
+		usage.cost += sign * (spent.cost ?? 0)
+	}
+	// Loads the runs before the ones held (`reach`: back to the run holding that row), as one change to the conversation, so
+	// the thread is built again once. `arrives` is called just before they go in, while the thread still stands as the reader has
+	// it: they may have scrolled since the rows were asked for. Resolves to whether rows came.
+	async function loadEarlier({ reach = null, arrives = null } = {}) {
+		const sid = state.sessionId
+		if (!sid || !paged() || !state.earlier.more || state.earlier.loading || state.loading) return false
+		state.earlier.loading = true
+		const own = opening
+		try {
+			const page = await guard(() => client.entriesPage(sid, options.page, held.from, reach))
+			if (!page || state.sessionId !== sid || own !== opening) return false
+			const older = initialConversation()
+			for (const entry of page.entries) applyEvent(older, entry)
+			arrives?.()
+			const now = state.conversation
+			now.entries = [...older.entries, ...now.entries]
+			now.runStart += older.entries.length
+			now.requests = [...older.requests, ...now.requests]
+			now.runOf = { ...older.runOf, ...now.runOf }
+			now.approvalWaits = { ...older.approvalWaits, ...now.approvalWaits }
+			now.endedRunOf = { ...older.endedRunOf, ...now.endedRunOf }
+			now.steeredSeqs = [...older.steeredSeqs, ...now.steeredSeqs]
+			for (const [id, child] of Object.entries(older.subagents)) {
+				const there = now.subagents[id]
+				if (!there) now.subagents[id] = child
+				else {
+					there.entries = [...child.entries, ...there.entries]
+					there.requests = [...child.requests, ...there.requests]
+				}
+			}
+			// the totals are of the whole chat, so they stay: what these rows hold was counted for them as left out
+			held = { from: page.entries[0]?.seq ?? held.from, runs: held.runs + runsOf(page.entries) }
+			state.earlier.more = Boolean(page.earlier)
+			return page.entries.length > 0
+		} finally {
+			if (state.sessionId === sid) state.earlier.loading = false
+		}
+	}
+	// Asks the thread to show a turn (`turn:<seq of its message>`): the thread lets go of its end at once, the turn's rows are loaded if
+	// they are not held, and then the thread opens the turn and goes to it (`jump.ready`).
+	async function showTurn(seq, { words = "" } = {}) {
+		const sid = state.sessionId
+		const n = (state.jump?.n ?? 0) + 1
+		state.jump = { turn: `turn:${seq}`, seq, n, ready: false, words }
+		while (sid === state.sessionId && state.earlier.more && seq < held.from) {
+			// a page already coming (the reader's own scroll, the chat opening) is waited for, not skipped
+			while (sid === state.sessionId && (state.earlier.loading || state.loading)) await new Promise((resolve) => setTimeout(resolve, 50))
+			if (!(seq < held.from)) break
+			const from = held.from
+			await loadEarlier({ reach: seq })
+			if (held.from === from) break
+		}
+		if (sid === state.sessionId && state.jump?.n === n) state.jump = { turn: `turn:${seq}`, seq, n, ready: true, words }
+	}
+	// Goes to the start of the chat: everything before what is held comes in one request, and the thread shows its first message
+	async function showStart() {
+		const sid = state.sessionId
+		while (sid === state.sessionId && state.earlier.more) {
+			while (sid === state.sessionId && (state.earlier.loading || state.loading)) await new Promise((resolve) => setTimeout(resolve, 50))
+			const from = held.from
+			await loadEarlier({ reach: 1 })
+			if (held.from === from) break
+		}
+		const first = state.conversation.entries.find((entry) => entry.type === "user_message")
+		if (first && sid === state.sessionId) await showTurn(first.seq)
+	}
+	// the thread says how far back it is held while its reader is away from the end
+	const keepRuns = (sid, kept) => {
+		if (sid !== state.sessionId) return
+		if (kept) keptRuns.set(sid, held.runs)
+		else keptRuns.delete(sid)
+	}
+
+	function notOpened() {
+		if (!options.single) return startNewChat()
+		state.unopened = true
+		state.loading = false
+	}
+
+	// Resolves once the session has loaded: false when it could not be opened, or was left.
+	function opened(sid) {
+		return new Promise((resolve) => {
+			const stop = watch(
+				() => state.sessionId === sid && state.loading,
+				(loading) => {
+					if (loading) return
+					resolve(state.sessionId === sid && !state.unopened)
+					queueMicrotask(() => stop())
+				},
+				{ immediate: true, flush: "sync" },
+			)
+		})
 	}
 
 	function startStream(sid, since) {
@@ -688,40 +934,24 @@ export function createFlowStore(client, options = {}) {
 			state.conversation.reasoningEffort = changing.reasoning_effort
 		}
 		if (event.type === "user_message") {
-			// Match attachment messages, whose text is wrapped in content blocks.
-			const blocks = Array.isArray(event.content) ? event.content : []
-			const expandedText = Array.isArray(event.content)
-				? blocks
-						.filter((block) => block.type === "text")
-						.map((block) => block.text)
-						.join("")
-				: event.content
-			const text = skillCommand(event) ?? expandedText
-			const attachmentIds = blocks
-				.filter((block) => block.type === "attachment")
-				.map((block) => block.id)
-			// by name too: after a reload, /flow's echo can't name the File a message was sent as
-			const steered = state.conversation.steering.findIndex(
-				(item) =>
-					item.text === text &&
-					(sameFiles(item.attachmentIds, attachmentIds) ||
-						sameFiles(attachmentNames(item.entry.content), attachmentNames(blocks))),
-			)
+			const steered = state.conversation.steering.findIndex((item) => echoes(event, item))
 			if (steered !== -1) state.conversation.steering.splice(steered, 1)
 			rememberTitle(sid)
 		}
-		// the server discards steering it never consumed, and no echo will clear it; the
-		// messages still waiting stay for the user to send or take back
-		if (event.type === "run_ended" && event.reason !== "paused")
-			state.conversation.steering = []
 		if (event.type === "run_ended") lastRunEnd = event.reason
+		// the server discards steering it never consumed, and no echo will clear it: it waits in the queue
+		// instead. One still on its way there is settled when its call answers
+		if (event.type === "run_ended" && event.reason !== "paused") {
+			lastRunEndSeq = event.seq
+			requeueSteering(state.conversation.steering.filter((item) => item.accepted))
+		}
 		// a run that ran its course hands the next waiting message a turn of its own
 		if (
 			event.type === "run_ended" &&
 			ranItsCourse(event.reason) &&
 			event.seq > (state.session?.latest_seq ?? 0)
 		) {
-			if (state.queued.length) void sendWaiting(state.queued[0])
+			if (state.queued.length && !options.queue) void sendWaiting(state.queued[0])
 		}
 		// only a live run boundary is picker activity, not replayed history
 		if (
@@ -774,6 +1004,7 @@ export function createFlowStore(client, options = {}) {
 		state.loading = false // a session still opening is dropped
 		state.skills = []
 		state.conversation = initialConversation()
+		leavePages()
 		loadedSkillsFor = null
 		state.prefs.lastSession = null
 		state.prefs.cwd = nextCwd
@@ -880,7 +1111,8 @@ export function createFlowStore(client, options = {}) {
 		return __("{0} isn't available to you. Pick a different model.", [modelTitle(model, state.models)])
 	}
 
-	async function send(text, attachments = []) {
+	// `mode`, for words sent during a turn: "queue" or "steer"; without one, as the host's `steers` says
+	async function send(text, attachments = [], mode = null) {
 		const message = text.trim()
 		if (!message && !attachments.length) return false
 		// uploads and @-mentions stage through separate endpoints that each cap at
@@ -889,6 +1121,18 @@ export function createFlowStore(client, options = {}) {
 		if (attachments.length > options.maxAttachments) {
 			notify(__("A message can carry at most {0} attachments.", [options.maxAttachments]), "error")
 			return false
+		}
+		// the one conversation is still opening, or could not be: the message waits for it, its bubble
+		// up, since only the loaded chat says whether a run or an ask is going on. It goes back to the
+		// box if the chat does not open, or opens on an ask the user had not seen
+		if (options.single && state.sessionId && (state.loading || state.unopened)) {
+			const sid = state.sessionId
+			if (state.unopened) void openSession(sid, { quiet: true })
+			const pending = { key: `sending:${++sendCount}`, entry: userEntry(message, attachments), waits: true }
+			state.conversation.sending.push(pending)
+			const ready = await opened(sid)
+			state.conversation.sending = state.conversation.sending.filter((item) => item.key !== pending.key)
+			if (!ready || state.conversation.pendingApproval) return false
 		}
 		// a paused run refuses every message until its approval is answered, so say that
 		// here instead of sending one and handing the text back with an error
@@ -899,8 +1143,12 @@ export function createFlowStore(client, options = {}) {
 		// A run going, or about to start with a message still on its way, holds the next
 		// message in the queue until it ends, or until the user steers it in. Its files go
 		// up first, so the queue holds only ids and outlives a reload.
-		const busy = () => state.conversation.running || state.conversation.sending.length > 0
+		const busy = () => state.conversation.running || state.conversation.sending.some((item) => !item.waits)
 		if (!state.sessionId || !busy()) return sendNow(message, attachments)
+		// a compaction takes no steering
+		const steer = !state.conversation.compacting && (mode ? mode === "steer" : Boolean(options.steers))
+		// the host's server holds it, so that no tab or restart loses it or sends it twice
+		if (options.queue) return sendToHost(state.sessionId, message, attachments, steer ? "steer" : "queue")
 		const sid = state.sessionId
 		const afterSeq = state.conversation.latestSeq
 		const staged = await stageAttachments(sid, attachments)
@@ -908,15 +1156,137 @@ export function createFlowStore(client, options = {}) {
 		if (state.sessionId !== sid) {
 			// the user moved on while the files went up: it waits with its own session
 			const held = { message, attachments: staged.attachments, afterSeq }
-			heldBySession.set(sid, [...(heldBySession.get(sid) ?? []), held])
+			queueKept.leave(sid, [...queueKept.of(sid), held])
 			return true
 		}
 		// the run may have ended while the files went up: if on its own, the message goes now,
 		// unless others wait ahead of it; after a stop, it waits with them
 		if (!busy() && !state.queued.length && ranItsCourse(lastRunEnd))
 			return sendNow(message, staged.attachments)
-		state.queued.push(queueItem(message, staged.attachments, afterSeq))
+		const item = queueItem(message, staged.attachments, afterSeq)
+		state.queued.push(item)
+		if (steer) await sendQueued(item)
 		return true
+	}
+
+	async function sendToHost(sid, message, attachments, mode) {
+		const staged = await stageAttachments(sid, attachments)
+		if (!staged) return false
+		const ids = staged.attachments.map((item) => item.id)
+		const row = awaitHost(sid, message, staged.attachments, mode === "steer", state.conversation.latestSeq)
+		const sent = await guard(() => options.queue.send(sid, message, ids, mode))
+		// a steered one stays until the host lists it or the turn reads it: there is nowhere else to see it
+		if (sent && (sent.status === "steered" || (mode === "steer" && sent.status !== "queued"))) {
+			Object.assign(row, { steering: true, answered: true })
+			return true
+		}
+		forget(row)
+		if (sent) return true
+		if (staged.created.length) await client.cleanupAttachments(sid, staged.created).catch(() => {})
+		return false
+	}
+
+	// a row for a message the host has yet to list
+	function awaitHost(sid, message, attachments, steering, after) {
+		const at = onTheWay.push({
+			...queueItem(message, attachments, 0),
+			key: `sending-to-host:${++sendCount}`,
+			sendDisabled: true,
+			pending: true,
+			steering,
+			sid,
+			after,
+			answered: false,
+			lists: 0, // the host's lists since its answer that left it out
+		})
+		showHostQueue()
+		return onTheWay[at - 1]
+	}
+
+	function forget(row) {
+		const at = onTheWay.indexOf(row)
+		if (at >= 0) onTheWay.splice(at, 1)
+		showHostQueue()
+	}
+
+	function sameMessage(row, message, attachments) {
+		if (message) return row.message === message
+		return !row.message && sameFiles(row.attachments.map((item) => item.id), attachments.map((item) => item.id))
+	}
+
+	function readHostQueue(items) {
+		hosted = items.map((item) => ({
+			...queueItem(item.message, item.attachments ?? [], 0),
+			key: item.key,
+			...(item.updating ? { sendDisabled: true } : {}),
+			...(item.steering ? { steering: true } : {}),
+			...(item.waits == null ? {} : { waits: item.waits }),
+		}))
+		for (const row of hosted) {
+			if (since.has(row.key)) continue
+			const mine = onTheWay.findIndex((one) => sameMessage(one, row.message, row.attachments))
+			// one sent as a bubble, which the host lists until its turn has it; not the same words sent again to wait
+			const bubble = mine < 0 && asBubbles.find((one) => !one.key && sameMessage(one, row.message, row.attachments))
+			if (bubble) bubble.key = row.key
+			// null: not known from here, as after a reload
+			since.set(row.key, mine >= 0 ? onTheWay[mine].after : row.steering ? null : state.conversation.latestSeq || null)
+			if (mine >= 0) onTheWay.splice(mine, 1)
+		}
+		// it starts no turn after all, as after a stop: from the thread to the list
+		for (const one of [...asBubbles]) {
+			if (!one.answered || !hosted.some((row) => row.key === one.key && row.waits)) continue
+			asBubbles.splice(asBubbles.indexOf(one), 1)
+			unsend(one.pending)
+		}
+		countList()
+		showHostQueue()
+	}
+
+	// One more list of the host's, equal to the last or not. The second after its answer cannot be a read that began
+	// before it: what is in neither has gone. Says whether anything went.
+	function countList() {
+		const gone = (one) => one.answered && ++one.lists > 1
+		let went = false
+		for (let i = onTheWay.length - 1; i >= 0; i--) if (gone(onTheWay[i])) went = !!onTheWay.splice(i, 1)
+		for (const [key, press] of pressed) if (gone(press)) went = pressed.delete(key)
+		// one listed as on its way is not gone, however long the host takes to begin its turn
+		const comes = (one) => hosted.some((row) => row.key === one.key && row.waits === false)
+		for (let i = asBubbles.length - 1; i >= 0; i--) if (!comes(asBubbles[i]) && gone(asBubbles[i])) went = !!asBubbles.splice(i, 1)
+		return went
+	}
+
+	function showHostQueue() {
+		const used = new Map() // the words of each of the turn's messages not yet matched to a row
+		// nothing is steered into a turn that waits on a card
+		if (state.conversation.pendingApproval) pressed.clear()
+		const rows = hosted.map((row) => (pressed.has(row.key) ? { ...row, steering: true } : row))
+		const listed = rows.filter((row) => {
+			if (!row.steering) return !asBubbles.some((one) => one.key === row.key)
+			if (turnRead(row, since.get(row.key), used)) readByTurn.add(row.key)
+			return !readByTurn.has(row.key)
+		})
+		for (let i = 0; i < onTheWay.length; i++) if (turnRead(onTheWay[i], onTheWay[i].after, used)) onTheWay.splice(i--, 1)
+		state.queued = [...listed, ...onTheWay.filter((row) => row.sid === state.sessionId)]
+	}
+
+	// whether the latest turn has read a message: one of its user messages after `after` (where that is not known, one
+	// steered into it) holds these words as lines of their own, several that waited going in together
+	function turnRead(row, after, used) {
+		const { entries, runStart, steeredSeqs } = state.conversation
+		const words = normalizeSkillCommand(row.message) ?? row.message
+		return entries.slice(runStart).some((entry) => {
+			if (entry.type !== "user_message") return false
+			if (after == null ? !steeredSeqs.includes(entry.seq) : !(entry.seq > after)) return false
+			if (!words) {
+				const held = attachmentIdsOf(entry)
+				return !used.has(entry.seq) && row.attachments.every((item) => held.includes(item.id)) && !!used.set(entry.seq, "")
+			}
+			const text = used.get(entry.seq) ?? `\n${sentText(entry)}\n`
+			const at = text.indexOf(`\n${words}\n`)
+			if (at < 0) return false
+			used.set(entry.seq, text.slice(0, at) + text.slice(at + words.length + 1))
+			return true
+		})
 	}
 
 	// Opens the next turn, its bubble up before the first round trip: creating the
@@ -925,7 +1295,9 @@ export function createFlowStore(client, options = {}) {
 		keepPreviews(attachments)
 		const pending = { key: `sending:${++sendCount}`, entry: userEntry(message, attachments) }
 		state.conversation.sending.push(pending)
-		const sent = await deliver(message, attachments, pending, null)
+		// a stop pressed before the answer waits for it
+		pending.answered = deliver(message, attachments, pending, null)
+		const sent = await pending.answered
 		// nothing was sent, so nothing will echo it back: take it down again
 		if (!sent) unsend(pending)
 		return sent
@@ -935,6 +1307,28 @@ export function createFlowStore(client, options = {}) {
 	// when no run is going (a stopped or failed run leaves its queue waiting)
 	async function sendQueued(item) {
 		if (!state.queued.includes(item)) return
+		// the host steers it into the turn going, or ends one that waits on a card, or just sends it
+		if (options.queue) {
+			since.set(item.key, state.conversation.latestSeq || null)
+			// as its button reads: "Send now" over a card of this turn's own, a sub-agent's leaves it steerable
+			const mode = state.conversation.pendingApproval ? "now" : "steer"
+			if (mode === "now" || !state.conversation.running)
+				return void (await guard(() => options.queue.sendNow(item.key, mode)))
+			const press = { answered: false, lists: 0 }
+			pressed.set(item.key, press)
+			showHostQueue()
+			const taken = await guard(async () => {
+				await options.queue.sendNow(item.key, mode)
+				return true
+			})
+			if (taken) press.answered = true
+			else {
+				pressed.delete(item.key)
+				readByTurn.delete(item.key)
+				showHostQueue()
+			}
+			return
+		}
 		if (state.conversation.pendingApproval) {
 			notify(__("Answer the approval before sending another message."), "error")
 			return
@@ -944,11 +1338,14 @@ export function createFlowStore(client, options = {}) {
 		const sid = state.sessionId
 		const at = state.queued.indexOf(item)
 		unqueue(item)
-		const steered = steeringBubble(item.message, item.attachments)
+		const steered = steeringBubble(item.message, item.attachments, [], state.conversation.latestSeq)
 		state.conversation.steering.push(steered)
+		answering.add(steered.key)
 		const pending = { key: `sending:${++sendCount}`, entry: steered.entry }
-		if (await deliver(item.message, item.attachments, pending, steered)) return
-		unsteer(steered)
+		const sent = await deliver(item.message, item.attachments, pending, steered)
+		answering.delete(steered.key)
+		if (sent) return
+		dropSteered(sid, steered)
 		requeue(sid, item, at)
 	}
 
@@ -963,16 +1360,26 @@ export function createFlowStore(client, options = {}) {
 	// back where it waited, in its own session's queue even if another is open now
 	function requeue(sid, item, at) {
 		if (state.sessionId === sid) state.queued.splice(at, 0, item)
-		else heldBySession.set(sid, (heldBySession.get(sid) ?? []).toSpliced(at, 0, waitingRecord(item)))
+		else queueKept.leave(sid, queueKept.of(sid).toSpliced(at, 0, waitingRecord(item)))
 	}
 
 	// A waiting message taken back drops what was staged for it; the server keeps any file
 	// an earlier message holds.
-	function removeQueued(item) {
+	async function removeQueued(item) {
 		if (!state.queued.includes(item)) return
+		if (options.queue && !(await guard(() => options.queue.remove(item.key)))) return
 		unqueue(item)
 		const ids = item.attachments.map((attachment) => attachment.id)
 		if (ids.length) void client.cleanupAttachments(state.sessionId, ids).catch(() => {})
+	}
+
+	// A waiting message in other words: false when it could not be changed, as when the turn took it
+	async function changeQueued(item, text) {
+		const message = text.trim()
+		if (!state.queued.includes(item) || !message || message === item.message) return true
+		if (options.queue && !(await guard(() => options.queue.change(item.key, message)))) return false
+		Object.assign(item, { message, label: message })
+		return true
 	}
 
 	// A row of the composer's queue: a message waiting for the run to end. `afterSeq` is how
@@ -989,13 +1396,79 @@ export function createFlowStore(client, options = {}) {
 
 	// A steered message's bubble, until the server's echo, matched on `text` and
 	// `attachmentIds`, shows the turn took it.
-	function steeringBubble(message, attachments, attachmentIds = []) {
+	function steeringBubble(message, attachments, attachmentIds, after, key = `steering:${Date.now()}:${++sendCount}`) {
 		return {
-			key: `steering:${++sendCount}`,
+			key,
 			entry: userEntry(message, attachments),
 			text: normalizeSkillCommand(message) ?? message,
 			attachmentIds,
+			message,
+			attachments,
+			after, // the chat's latest seq when it was steered
+			accepted: false, // the server has said it steered it
 		}
+	}
+
+	function steeredRecord({ key, message, attachments, attachmentIds, after }) {
+		return { key, message, attachments: attachments.map(({ id, name, kind }) => ({ id, name, kind })), attachmentIds, after }
+	}
+
+	function attachmentIdsOf(entry) {
+		const blocks = Array.isArray(entry.content) ? entry.content : []
+		return blocks.filter((block) => block.type === "attachment").map((block) => block.id)
+	}
+
+	// a logged message's words as they were typed
+	function sentText(entry) {
+		const text = Array.isArray(entry.content)
+			? entry.content
+					.filter((block) => block.type === "text")
+					.map((block) => block.text)
+					.join("")
+			: entry.content
+		return skillCommand(entry) ?? text
+	}
+
+	// by name too: after a reload, /flow's echo can't name the File a message was sent as
+	function echoes(entry, item) {
+		if (item.text !== sentText(entry)) return false
+		return (
+			sameFiles(item.attachmentIds, attachmentIdsOf(entry)) ||
+			sameFiles(attachmentNames(item.entry.content), attachmentNames(entry.content))
+		)
+	}
+
+	// steering the server dropped unread waits at the head of the queue, to go next or be taken back
+	function requeueSteering(bubbles) {
+		if (!bubbles.length) return
+		for (const bubble of bubbles) unsteer(bubble)
+		state.queued.unshift(...bubbles.map((item) => queueItem(item.message, item.attachments, item.after)))
+	}
+
+	// after a reload or a switch back: what the thread does not hold shows again, or waits
+	function restoreSteering(sid) {
+		const read = new Set()
+		for (const record of steeringKept.take(sid)) {
+			const item = steeringBubble(record.message, record.attachments, record.attachmentIds, record.after, record.key)
+			item.accepted = !answering.has(item.key) // else its own call settles it
+			const echo = state.conversation.entries.find(
+				(entry) => entry.type === "user_message" && entry.seq > item.after && !read.has(entry.seq) && echoes(entry, item),
+			)
+			if (echo) read.add(echo.seq)
+			else state.conversation.steering.push(item)
+		}
+		const over = !(state.conversation.running || state.conversation.pendingApproval)
+		const dropped = state.conversation.steering.filter((item) => item.accepted && (over || lastRunEndSeq > item.after))
+		// with no turn going, not sent on its own here: the run that might have read it may be older than the rows held
+		if (over) for (const item of dropped) item.after = state.conversation.latestSeq
+		requeueSteering(dropped)
+	}
+
+	// a steer that turned out to be none: off the thread, and out of what is kept of a chat that was left
+	function dropSteered(sid, { key }) {
+		if (state.sessionId === sid && !state.loading) return unsteer(state.conversation.steering.find((item) => item.key === key))
+		const kept = steeringKept.of(sid)
+		if (kept.some((record) => record.key === key)) steeringKept.leave(sid, kept.filter((record) => record.key !== key))
 	}
 
 	// what a waiting message keeps while its session is closed, or across a reload
@@ -1006,9 +1479,12 @@ export function createFlowStore(client, options = {}) {
 	// a session's waiting messages wait with it while another is open; steering is the
 	// server's, and the transcript shows it once the turn takes it
 	function swapQueue(sid) {
-		if (state.sessionId && state.queued.length) heldBySession.set(state.sessionId, state.queued.map(waitingRecord))
-		state.queued = (heldBySession.get(sid) ?? []).map((held) => queueItem(held.message, held.attachments, held.afterSeq))
-		heldBySession.delete(sid)
+		if (options.queue) return
+		// a chat still loading has not taken its steering back yet
+		if (state.sessionId && !state.loading)
+			steeringKept.leave(state.sessionId, state.conversation.steering.map(steeredRecord))
+		if (state.sessionId) queueKept.leave(state.sessionId, state.queued.map(waitingRecord))
+		state.queued = (sid ? queueKept.take(sid) : []).map((held) => queueItem(held.message, held.attachments, held.afterSeq))
 	}
 
 	function unqueue(item) {
@@ -1040,8 +1516,10 @@ export function createFlowStore(client, options = {}) {
 	// the round trips the bubble hides: the session, the attachments, the run
 	async function deliver(message, attachments, pending, steered) {
 		let sid = state.sessionId
+		const from = state.conversation.latestSeq // of this chat, whatever is open once its files are up
 		const created = !sid
 		if (created) {
+			if (options.single) return false
 			if (options.requireCwd && !state.prefs.cwd) {
 				notify(__("Choose a project folder before sending a message."), "error")
 				return false
@@ -1068,30 +1546,68 @@ export function createFlowStore(client, options = {}) {
 			// with it, and the turn can consume it before this call answers
 			if (steered) steered.attachmentIds = attachmentIds
 			const seen = state.conversation.entries.length
+			const after = state.conversation.latestSeq
+			const listedBefore = options.queue ? new Set(since.keys()) : null
 			while (modelChanges.has(sid)) await modelChanges.get(sid).promise
-			const result = await guard(() => client.run(sid, message, attachmentIds))
+			const thread = state.conversation
+			const bubble = { message, attachments: staged.attachments, pending, after, key: null, answered: false, lists: 0 }
+			if (options.queue && !steered) asBubbles.push(bubble)
+			const result = await guard(() =>
+				options.queue ? options.queue.send(sid, message, attachmentIds, "queue") : client.run(sid, message, attachmentIds),
+			)
+			if (result?.key) bubble.key = pending.message = result.key
+			if (result?.status === "started") bubble.answered = true
+			else if (asBubbles.includes(bubble)) {
+				asBubbles.splice(asBubbles.indexOf(bubble), 1)
+				showHostQueue() // no turn of its own: it waits where the host lists it
+			}
 			if (!result) return false
 			admitted = true
+			// a turn that began meanwhile, in another tab or by the page's own work: it waits, or the host steered it in
+			if (result.status === "queued" || (options.queue && result.status === "steered")) {
+				unsend(pending)
+				if (result.status === "queued") return true
+				const listed = hosted.some((row) => !listedBefore.has(row.key) && sameMessage(row, message, staged.attachments))
+				if (!listed) awaitHost(sid, message, staged.attachments, true, after).answered = true
+				return true
+			}
 			if (state.sessionId !== sid) {
 				// the user left the chat this message created before it ran: list it for them
 				if (created) void refreshSessions()
-				return true
 			}
 			// the server decides which it was; a client that guessed wrong moves it now
 			if (result.status === "steered") {
-				// it waits below the turn, unless the turn took it while this call answered
-				const unechoed = state.conversation.sending.includes(pending)
-				unsend(pending)
-				if (!steered && unechoed)
-					state.conversation.steering.push(steeringBubble(message, staged.attachments, attachmentIds))
+				if (steered) {
+					// none in a chat that was left: what is kept of it holds the bubble until it is read again
+					const bubble = state.conversation.steering.find((item) => item.key === steered.key)
+					if (bubble) accept(bubble, result.from_seq)
+				} else {
+					const bubble = steeringBubble(message, staged.attachments, attachmentIds, result.from_seq ?? from)
+					if (state.sessionId === sid && !state.loading) {
+						// it waits below the turn, unless the turn took it while this call answered
+						const taken =
+							state.conversation === thread
+								? !thread.sending.includes(pending)
+								: state.conversation.entries.some(
+										(entry) => entry.type === "user_message" && entry.seq > from && echoes(entry, bubble),
+									)
+						unsend(pending)
+						if (taken) return true
+						state.conversation.steering.push(bubble)
+						accept(bubble, result.from_seq)
+					} else {
+						// left while this call answered: settled when the chat is read again
+						steeringKept.leave(sid, [...steeringKept.of(sid), steeredRecord(bubble)])
+					}
+				}
 			} else if (steered) {
+				dropSteered(sid, steered)
 				// it opened a turn of its own, so it needs its bubble — unless the echo
 				// arrived while this call was answering and drew one already
-				unsteer(steered)
 				const echoed = state.conversation.entries
 					.slice(seen)
 					.some((entry) => entry.type === "user_message")
-				if (!echoed) state.conversation.sending.push(pending)
+				if (state.sessionId === sid && !echoed) state.conversation.sending.push(pending)
 			}
 			return true
 		} finally {
@@ -1101,6 +1617,17 @@ export function createFlowStore(client, options = {}) {
 				await client.cleanupAttachments(sid, staged.created).catch(() => {})
 			}
 		}
+	}
+
+	// The server has said it steered it. `from` is the log's row the steer followed, which a Frappe site
+	// does not say: there a run that ended during the call, none going now, was the one
+	function accept(bubble, from) {
+		bubble.accepted = true
+		bubble.after = from ?? bubble.after
+		if (!(lastRunEndSeq > bubble.after) || (from == null && state.conversation.running)) return
+		// the turn it went into ended before this answer: the server dropped it unread
+		requeueSteering([bubble])
+		if (ranItsCourse(lastRunEnd) && !state.conversation.running) void sendWaiting(state.queued[0])
 	}
 
 	// Uploads and @-mentions staged on the server, so a message names every attachment by
@@ -1149,16 +1676,45 @@ export function createFlowStore(client, options = {}) {
 		if (result === null) pending.answers = {}
 	}
 
+	const stopping = new Map() // a host's stops on their way, by session
+
 	async function abort() {
 		if (!state.sessionId) return
-		// steering dies with the run; waiting messages stay for the user
-		state.conversation.steering = []
-		await guard(() => client.abort(state.sessionId))
+		// waiting messages stay for the user, and so does steering the turn has not read, once it has ended
+		if (!options.queue) return void (await guard(() => client.abort(state.sessionId)))
+		const sid = state.sessionId
+		// asked again before it has answered, it is the same stop: its words come back once
+		if (!stopping.has(sid)) stopping.set(sid, stopOnHost(sid).finally(() => stopping.delete(sid)))
+		return stopping.get(sid)
+	}
+
+	async function stopOnHost(sid) {
+		// the turn that shows as working now, though another may go when the host hears of it
+		const { running, startedRun, sending } = state.conversation
+		const pending = running ? null : sending.findLast((item) => !item.waits)
+		if (pending && !(await pending.answered)) return // it did not go: its words are in the box again
+		const turn = pending?.message ? { message: pending.message } : running && startedRun ? { run: startedRun } : undefined
+		// asked again while the host does not answer, as when it restarts: only its answer carries the words back
+		let stopped = null
+		for (const wait of [1000, 2000, 4000, 8000, 16000, 0]) {
+			try {
+				stopped = await options.queue.stop(sid, turn)
+				break
+			} catch (error) {
+				if (!wait) report(error)
+				else await new Promise((resolve) => setTimeout(resolve, wait))
+			}
+		}
+		const draft = stopped?.draft
+		if ((draft?.text || draft?.attachments?.length) && state.sessionId === sid) setDraft({ ...draft, keep: true })
 	}
 
 	async function cancelPending() {
 		if (!state.sessionId) return
 		await guard(() => client.cancelPending(state.sessionId))
+		// the steering that waited on the card went with it
+		if (!options.queue && !state.conversation.running)
+			requeueSteering(state.conversation.steering.filter((item) => item.accepted))
 	}
 
 	async function compact() {
@@ -1542,6 +2098,19 @@ export function createFlowStore(client, options = {}) {
 		persistWorkspace()
 	}
 
+	// the thing a call asks about, beside the chat: opened from its line in the thread
+	function openAsk(callId, card) {
+		const ws = state.workspace
+		const path = `ask:${callId}`
+		const name = card?.thing?.title || __("Asked")
+		const tab = ws.tabs.find((t) => t.path === path)
+		if (!tab) ws.tabs.push({ kind: "ask", path, name, callId, card })
+		else Object.assign(tab, { name, card })
+		ws.active = path
+		ws.open = true
+		persistWorkspace()
+	}
+
 	// a sub-agent tab is named by the loaded thread; one whose child left the branch closes
 	function syncSubagentTabs() {
 		for (const tab of [...state.workspace.tabs]) {
@@ -1786,7 +2355,8 @@ export function createFlowStore(client, options = {}) {
 			localStorage.setItem(keys.workspace, JSON.stringify(workspaceBySession))
 		}
 		if (state.sessionId === sid) startNewChat()
-		heldBySession.delete(sid)
+		queueKept.leave(sid, [])
+		steeringKept.leave(sid, [])
 		notify(__("Chat deleted"))
 	}
 
@@ -1834,6 +2404,10 @@ export function createFlowStore(client, options = {}) {
 		refreshSessions,
 		loadMoreSessions,
 		findSessions,
+		loadEarlier,
+		showTurn,
+		showStart,
+		keepRuns,
 		searchSessions,
 		refreshModels,
 		refreshTools,
@@ -1845,6 +2419,7 @@ export function createFlowStore(client, options = {}) {
 		send,
 		sendQueued,
 		removeQueued,
+		changeQueued,
 		answerApproval,
 		abort,
 		cancelPending,
@@ -1872,6 +2447,7 @@ export function createFlowStore(client, options = {}) {
 		gitChanges,
 		selectFile,
 		openSubagent,
+		openAsk,
 		showFilesView,
 		showDiffView,
 		closeFilesView,
