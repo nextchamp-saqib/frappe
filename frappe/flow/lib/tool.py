@@ -6,8 +6,9 @@ from __future__ import annotations
 import inspect
 import types
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from functools import cached_property
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, validate_call
@@ -34,14 +35,21 @@ class ToolContext:
 	read_only: bool = False
 	# a failed write undone, or a call stopped, in this call, so code that catches it still fails
 	failure: Exception | None = None
+	# what the tool tells the chat beside its result, never the model: kept on the result's `details`
+	details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class Pending:
 	"""A tool's answer that comes later: the flow server waits `timeout` seconds for a result
-	posted under the context's `result_token`."""
+	posted under the context's `result_token`. A tool that waits on a person says what the agent reads when
+	nobody answered in time, and when they wrote a message instead: that ends the wait too.
+	So does a restart of the flow server, with `on_restart`."""
 
 	timeout: int
+	on_timeout: str | None = None
+	on_message: str | None = None
+	on_restart: str | None = None
 
 
 @dataclass
@@ -55,6 +63,9 @@ class Tool:
 	background: bool | Callable[[dict[str, Any]], bool] = False
 	needs_user: bool = False  # the card takes the user's input, so no reviewer may answer it for them
 	display_template: str | None = None
+	# its result may hand the agent's commands values from the user (`frappe.flow.lib.private`): what the
+	# agent's other tools return is then searched for them before the model reads it
+	private: bool = False
 
 	def __post_init__(self) -> None:
 		if "ctx" not in inspect.signature(self.func).parameters:
@@ -68,7 +79,11 @@ class Tool:
 			if unknown:
 				names = ", ".join(sorted(unknown))
 				raise ValueError(f"Tool {self.name}'s display template names unknown argument(s): {names}.")
-		self._validated = validate_call(config=ConfigDict(arbitrary_types_allowed=True))(self.func)
+
+	# built on first call: it is slow, and most tools offered to a chat are never called
+	@cached_property
+	def _validated(self) -> Callable[..., Any]:
+		return validate_call(config=ConfigDict(arbitrary_types_allowed=True))(self.func)
 
 	def __call__(self, **kwargs: Any) -> Any:
 		return self._validated(**kwargs)
@@ -84,6 +99,8 @@ class Tool:
 		}
 		if self.display_template:
 			schema["display_template"] = self.display_template
+		if self.private:
+			schema["private"] = True
 		return schema
 
 
@@ -97,6 +114,7 @@ def tool(
 	background: bool | Callable[[dict[str, Any]], bool] = False,
 	needs_user: bool = False,
 	display_template: str | None = None,
+	private: bool = False,
 ) -> Tool | Callable[[Callable[..., Any]], Tool]:
 	def wrap(f: Callable[..., Any]) -> Tool:
 		if not callable(f):
@@ -111,6 +129,7 @@ def tool(
 			background=background,
 			needs_user=needs_user,
 			display_template=display_template,
+			private=private,
 		)
 
 	return wrap(func) if func is not None else wrap
