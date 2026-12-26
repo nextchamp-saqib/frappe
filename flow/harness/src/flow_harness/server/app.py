@@ -18,6 +18,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -25,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.types import Lifespan
 
 from flow_harness import config as server_config
+from flow_harness.agent.client_tools import end_waits_for_restart
 from flow_harness.model.auth import AuthError
 from flow_harness.server.audit import AuditLog
 from flow_harness.server.policy import ServerPolicy
@@ -39,7 +42,8 @@ from flow_harness.server.routes.workspaces import create_workspaces_router
 from flow_harness.server.tenants import SITE_HEADER, Tenant, TenantTemplate
 from flow_harness.server.utils.provider_auth import OAuthCoordinator
 from flow_harness.session.attachments import AttachmentError
-from flow_harness.session.session import ResumeError, RewindError, SessionConflict
+from flow_harness.session.private import clear_left
+from flow_harness.session.session import DaemonDraining, ResumeError, RewindError, SessionConflict, StateMoved
 from flow_harness.session.skills import SkillError
 from flow_harness.session.store import PolicyError, SessionStore
 
@@ -69,6 +73,7 @@ def create_app(
 		async with lifespan(app) if lifespan else nullcontext() as state:
 			# the last daemon may have stopped before a client confirmed a run's end
 			store.report_unconfirmed_run_ends()
+			clear_left()
 			if tenants is not None:
 				for site in tenants.sites():
 					try:
@@ -101,6 +106,23 @@ def create_app(
 	if policy.max_request_bytes is not None:
 		# registered before auth, so the auth middleware wraps (and precedes) it
 		app.add_middleware(RequestSizeLimit, max_bytes=policy.max_request_bytes)
+
+	@app.exception_handler(RequestValidationError)
+	async def validation_error(request: Request, error: RequestValidationError):
+		if isinstance(error.body, dict) and "codex" in error.body:
+			# A missing sibling field can make FastAPI echo the entire server or session.
+			for issue in error.errors():
+				issue.pop("input", None)
+		return await request_validation_exception_handler(request, error)
+
+	@app.exception_handler(DaemonDraining)
+	async def drain_refusal(request: Request, error: DaemonDraining):
+		return JSONResponse({"detail": "daemon_draining"}, status_code=503)
+
+	@app.exception_handler(StateMoved)
+	async def state_moved(request: Request, error: StateMoved):
+		detail = {"error": "state_moved", "message": str(error)}
+		return JSONResponse({"detail": detail}, status_code=409)
 
 	@app.exception_handler(SessionConflict)
 	@app.exception_handler(ResumeError)
@@ -216,7 +238,12 @@ def create_app(
 			return response
 
 	@app.get("/healthz")
-	async def healthz():
+	async def healthz(drain: bool = False, restart: bool = False):
+		"""`drain`: whether a turn runs. `restart`: who asks waits for that to restart the server."""
+		if restart:
+			end_waits_for_restart(store.running_ids())
+		if drain:
+			return {"ok": True, "draining": store.draining(), "running": store.has_running()}
 		return {"ok": True}
 
 	# the credential store, the settings file and the home folder (the default workspace's) are

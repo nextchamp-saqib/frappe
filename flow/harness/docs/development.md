@@ -72,6 +72,7 @@ the manual step above.
 | `FLOW_CALLBACK_HOSTS` | unset | Comma-separated `host[:port]` values a session `callback_url` may target. Enforced by the `deployed` profile; unset there means client callbacks are refused. The `callback_hosts` of `FLOW_TENANTS` replaces it for every site. |
 | `FLOW_IDLE_EXIT_SECONDS` | `0` | Seconds without a request or a running session before `flow serve --uds` exits. Applies only when systemd started the daemon on its socket and passed it in `LISTEN_FDS`; the socket stays open, so the next request starts the daemon again. `0` keeps it running. |
 | `FLOW_POLICY` | unset | JSON object overriding individual policy fields of the chosen profile for `flow serve`, e.g. `{"skills_api": true, "tool_allowlist": ["read", "grep", "bash"]}`. Applied last, so it wins over the profile and `FLOW_CALLBACK_HOSTS`; unknown fields or wrong types refuse startup, as does switching off `require_auth` or `audit_log` where the profile guarantees them. |
+| `FLOW_CLAUDE_PATH` | `claude` on `PATH` | The Claude Code binary the `claude-code` engine runs. |
 | `FLOW_CREDENTIALS_PATH` | `~/.flow/server/credentials.json` | Credential-store path. |
 | `FLOW_CODEX_CLIENT_VERSION` | unset | Codex version sent when listing the Codex catalog, which hides models newer than it. Unset, Flow sends `999.0.0` so none are hidden; set a real Codex version if the catalog ever rejects that. |
 | `FLOW_MODEL` | `mock` | Initial model for a new TUI session; a saved TUI choice is used when it is unset. |

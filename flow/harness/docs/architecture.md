@@ -52,6 +52,17 @@ Built-in, extension, and client-side tools are combined into one model-facing sc
 
 `FLOW_ALLOWED_ROOTS` fences session directories and path-taking built-ins. It is not an operating-system sandbox: `bash` still has the daemon process's permissions. Extensions are also trusted Python code and run with those permissions.
 
+## Engines
+
+A session's `engine` names what runs its turns. `flow`, the default, is the loop in `agent/`. `claude-code` runs the installed `claude` on the machine's own sign-in and yields the same events, so the log, the stream and every client stay as they are. An engine is a module with `run`, `resume` and `compact`.
+
+- Each run starts one `claude` process, which ends with the run: an idle or paused session holds none. A reply's `response_id` is Claude Code's session and message id, so the next run resumes there, and a run after a rewind branches there. When Claude Code no longer has the session, the new one is given the log's conversation as text.
+- Subagents and shell commands may run in the background. The run stays open until none is left and Claude Code has taken the turns their ends start; `GET /sessions/{id}` says how many are going (`background`) and whether the run only waits for them (`waiting`). A background subagent's result enters the log when it ends. A call that must ask the user is refused while any runs, since the pause would stop it. A turn that fails or reaches the turn limit meanwhile does not end the run: its last turn decides how it ends. A stop or the token budget ends what still runs.
+- `tools` picks from Claude Code's own tools by Flow's names (`read`, `bash`, ...), or all of them when unset. They run inside Claude Code without asking, so a read-only agent is one whose list has no tool that writes. Client and extension tools, `ask_user` too, reach Claude Code over MCP and run by Flow's usual path. A call that must ask the user ends the turn and pauses the session; the answer starts the next one.
+- `claude_code` holds the rest: extra folders, extra MCP servers, which of Claude Code's own settings apply (none by default), and a `launcher`, a command put before `claude`. The launcher is the sandbox's place and must `exec` what it is given. `FLOW_ALLOWED_ROOTS` and the tool allowlist do not bind these sessions, so a `deployed` daemon refuses the engine until its policy's `engines` names it.
+- The prompt cache matches an unchanged prefix of tools, system prompt and messages, so an open chat keeps the system prompt and tool definitions it began with: a changed prompt, description or parameter reaches it after its next compaction, and what must hold at once goes with the next message. A tool added to it is announced and found through Claude Code's tool search, and a removed one is refused. For that the engine adds `ToolSearch` when the session has tools of its own or MCP servers, and at least one of the session's tools should be left behind the search from the start (`claude_code.deferred_tools`). The session's other own tools are always loaded; those of `mcp_servers` and `own_mcp` may wait behind the search too. A chat made elsewhere (`continue_from`) is sent what holds at each run until its first compaction, and `claude_code.prompt_snapshot: false` does that always.
+- Not carried over: Flow's configured `subagents`, suggested replies, and a price for a run that was stopped.
+
 ## Clients
 
 The HTTP server exposes session operations and SSE. SSE replays durable rows from a cursor, then any retained provisional preview, and finally new live events. Subscriber queues are bounded, so slow clients reconnect instead of growing server memory.
@@ -74,6 +85,7 @@ The Textual TUI is a separate client package. Its reducer and stream client use 
 | Prompt and skills | `session/prompt.py`, `session/skills.py` | Prompt composition, skill discovery, and invocation expansion. |
 | Sub-agents | `session/subagents.py` | Child agents run inside a session's run. |
 | Agent behavior | `agent/loop.py`, `agent/compaction.py` | Model/tool loop, confirmations, steering, and compaction. |
+| Claude Code engine | `claude_code/` | The `claude` process, its protocol, and the mapping to Flow's events and tools. |
 | Embedded API | `agent/agent.py` | The `Agent` facade over one session. |
 | Models | `model/` | Provider adapters, credentials, discovery, and reasoning parameters. |
 | Tools | `tools/`, `extensions/` | Built-in and bundled tools, schemas, extensions, and client-tool callbacks. |

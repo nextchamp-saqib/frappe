@@ -45,6 +45,22 @@ def test_store_create_and_reload(tmp_path):
 	assert oct(os.stat(reloaded.log.path).st_mode & 0o777) == "0o600"
 
 
+def test_a_log_whose_rows_name_their_request_loads(tmp_path):
+	store = SessionStore(str(tmp_path / "state"))
+	session = store.create(SessionConfig(model="mock"))
+	rows = [
+		{"type": "run_started", "run_id": "r1", "request_id": "q1"},
+		{"type": "user_message", "content": "hi", "request_id": "q1"},
+		{"type": "run_ended", "reason": "done"},
+	]
+	Path(session.log.path).write_text(
+		"".join(json.dumps({"seq": seq, "parent_seq": seq - 1, **row}) + "\n" for seq, row in enumerate(rows, 1))
+	)
+	reloaded = SessionStore(str(tmp_path / "state")).get(session.id)
+	assert reloaded.state is SessionState.IDLE
+	assert [row.get("request_id") for row in reloaded.log.read_since(0)] == ["q1", "q1", None]
+
+
 def test_store_groups_sessions_by_project_and_delete_prunes_only_empty_dirs(tmp_path):
 	data_dir = tmp_path / "state"
 	first_project = tmp_path / "workspace-a" / "app"

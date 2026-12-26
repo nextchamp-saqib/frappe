@@ -1,6 +1,6 @@
 """Operator-set server policy: which tools and route groups this daemon offers.
 
-The default policy is fully permissive — the local harness, unchanged. `--profile
+Local sessions can use Flow and Claude Code by default. `--profile
 deployed` hardens a daemon that fronts a remote client (e.g. a Frappe site): tools
 are capped to the read-only pair, and every route group outside the core session
 verbs answers 403.
@@ -27,6 +27,9 @@ class ServerPolicy:
 		tool_allowlist: Cap on the built-in tools any session may compose. A tool a
 			loaded extension registers passes, since its file is the operator's.
 			None = uncapped.
+		engines: Engines a session may name beside Flow's own loop. Such a session runs
+			another program as this user, outside `tool_allowlist` and the roots; its
+			launcher supplies any additional restrictions. None = any.
 		callback_hosts: host[:port] values a session callback_url may target.
 			None = any; an empty set refuses client callbacks.
 		require_auth: Refuse to serve without a bearer token, even on loopback or
@@ -51,6 +54,7 @@ class ServerPolicy:
 
 	profile: str = "local"
 	tool_allowlist: frozenset[str] | None = None
+	engines: frozenset[str] | None = frozenset({"claude-code"})
 	callback_hosts: frozenset[str] | None = None
 	require_auth: bool = False
 	inline_credentials: bool = False
@@ -70,6 +74,7 @@ class ServerPolicy:
 DEPLOYED = ServerPolicy(
 	profile="deployed",
 	tool_allowlist=frozenset({"read", "grep"}),
+	engines=frozenset(),
 	callback_hosts=frozenset(),
 	require_auth=True,
 	inline_credentials=True,
@@ -146,7 +151,7 @@ def _apply_overrides(policy: ServerPolicy, raw: str) -> ServerPolicy:
 				raise ValueError(
 					f"FLOW_POLICY: cannot turn off {key} — the {policy.profile!r} profile guarantees it"
 				)
-		elif key in ("tool_allowlist", "callback_hosts"):
+		elif key in ("tool_allowlist", "engines", "callback_hosts"):
 			if value is not None:
 				if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
 					raise ValueError(f"FLOW_POLICY: {key} must be a list of strings or null")

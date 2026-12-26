@@ -35,13 +35,15 @@ from flow_harness.server.utils.workspace import (
 	resolve_allowed_path,
 )
 from flow_harness.session.attachments import MAX_ATTACHMENTS_PER_MESSAGE, MAX_SOURCE_BYTES, SNIFF_BYTES
-from flow_harness.session.config import ProviderApi, SessionConfig
+from flow_harness.session.config import ClaudeCodeConfig, CodexConfig, ProviderApi, SessionConfig
 from flow_harness.session.file_changes import file_change_results, reconstruct_original
 from flow_harness.session.log import SessionLogError
 from flow_harness.session.session import RunHandle, Session
 from flow_harness.session.skills import SkillCatalog
 from flow_harness.session.store import SessionStore
-from flow_harness.session.transcript import active_path
+from flow_harness.session.transcript import active_path, find_in_path, runs_page
+
+RequestId = Annotated[str, Field(min_length=1, max_length=140)]
 
 
 class RunRequest(BaseModel):
@@ -49,6 +51,19 @@ class RunRequest(BaseModel):
 
 	message: str = ""
 	attachments: list[str] = Field(default_factory=list, max_length=MAX_ATTACHMENTS_PER_MESSAGE)
+	source: dict[str, Any] | None = None
+	request_id: RequestId | None = None
+	expect: Literal["start", "join"] | None = None
+	after_seq: int | None = Field(default=None, ge=0)
+
+
+class TurnRequest(BaseModel):
+	"""The turn a stop is meant for, by the request that began it or by its latest run."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	request_id: RequestId | None = None
+	run_id: str | None = None
 
 
 class SetModelRequest(BaseModel):
@@ -56,6 +71,7 @@ class SetModelRequest(BaseModel):
 
 	# api_key/api_base/model_params are accepted only when the policy allows inline credentials
 	model: str = Field(min_length=1)
+	engine: Literal["claude-code", "codex"] | None = None
 	credential_id: str | None = None
 	reasoning_effort: ReasoningEffort | None = None
 	api_key: str | None = None
@@ -77,6 +93,10 @@ class ToolResultRequest(BaseModel):
 	token: str
 	content: str = ""
 	is_error: bool = False
+	details: dict | None = None
+	# what the user gave in private, by name: only handles go to the model
+	secrets: dict[str, str] | None = None
+	shown: list[str] = []  # names of `secrets` that are none, such as a user name
 
 
 class ToolWaitingRequest(BaseModel):
@@ -105,6 +125,9 @@ class ConfigPatchRequest(BaseModel):
 	client_tools: list[dict] | None = None
 	confirm_tools: list[str] | None = None
 	title: str | None = Field(default=None, min_length=1, max_length=200)
+	system_prompt: str | None = None
+	claude_code: ClaudeCodeConfig | None = None
+	codex: CodexConfig | None = None
 
 
 class AttachmentCleanupRequest(BaseModel):
@@ -192,7 +215,7 @@ def create_sessions_router(
 			session = await resolve_store(request).create_async(config)
 		except ValueError as e:
 			raise HTTPException(status_code=400, detail=str(e)) from None
-		return {"session_id": session.id, "config": session.config.redacted()}
+		return {"session_id": session.id, "config": {**session.config.redacted(), "engine": session.engine}}
 
 	@router.get("/sessions/{sid}")
 	async def get_session(request: Request, sid: str):
@@ -202,15 +225,18 @@ def create_sessions_router(
 			"session_id": session.id,
 			"state": session.state,
 			"running": session.is_running,
+			"background": session.background.tasks,
+			"waiting": session.background.waiting,
 			"latest_seq": session.log.latest_seq,
 			"model": session.model,
 			"credential_id": session.credential_id,
 			"reasoning_effort": session.reasoning_effort,
-			"config": session.config.redacted(),
+			"config": {**session.config.redacted(), "engine": session.engine},
 			# these block on a file read
 			"title": await asyncio.to_thread(store.title, sid),
 			"context_tokens": session.transcript.context_tokens,
-			"context_window": await asyncio.to_thread(context_window_for, session.model),
+			"context_window": session.transcript.context_window
+			or await asyncio.to_thread(context_window_for, session.model),
 			"supports_images": await asyncio.to_thread(model_supports_images, session.model),
 		}
 
@@ -323,8 +349,20 @@ def create_sessions_router(
 	@router.post("/sessions/{sid}/run")
 	async def run(request: Request, sid: str, req: RunRequest, wait: bool = False):
 		session = _get(resolve_store(request), sid)
-		handle = await session.run(req.message, attachment_ids=req.attachments)
+		handle = await session.run(
+			req.message,
+			attachment_ids=req.attachments,
+			source=req.source,
+			request_id=req.request_id,
+			expect=req.expect,
+			after_seq=req.after_seq,
+		)
 		return await _finish(session, handle, wait)
+
+	@router.get("/sessions/{sid}/outcome")
+	async def outcome(request: Request, sid: str, request_id: RequestId):
+		"""What became of a request the client sent with `request_id`."""
+		return _get(resolve_store(request), sid).requests.outcome(request_id)
 
 	@router.post("/sessions/{sid}/resume")
 	async def resume(request: Request, sid: str, req: ResumeRequest, wait: bool = False):
@@ -333,9 +371,9 @@ def create_sessions_router(
 		return await _finish(session, handle, wait)
 
 	@router.post("/sessions/{sid}/abort")
-	async def abort(request: Request, sid: str):
+	async def abort(request: Request, sid: str, req: TurnRequest | None = None):
 		session = _get(resolve_store(request), sid)
-		if session.abort():
+		if session.abort(**(req.model_dump() if req else {})):
 			return {"status": "aborting"}
 		return {"status": session.state}
 
@@ -363,6 +401,12 @@ def create_sessions_router(
 		if req.client_tools is not None:
 			changes["client_tools"] = req.client_tools
 			changes["confirm_tools"] = req.confirm_tools or []
+		if req.system_prompt is not None:
+			changes["system_prompt"] = req.system_prompt
+		if req.codex is not None:
+			changes["codex"] = req.codex
+		if req.claude_code is not None:
+			changes["claude_code"] = req.claude_code
 		if req.approval_mode is not None:
 			changes["approval_mode"] = req.approval_mode
 		if req.title is not None:
@@ -370,7 +414,7 @@ def create_sessions_router(
 			if not changes["title"]:
 				raise HTTPException(status_code=400, detail="title cannot be empty")
 		if not changes:
-			return {"config": session.config.redacted()}
+			return {"config": {**session.config.redacted(), "engine": session.engine}}
 		previous = {field: getattr(session.config, field) for field in changes}
 		previous_server_tools = session.server_tools
 		for field, value in changes.items():
@@ -384,16 +428,20 @@ def create_sessions_router(
 				setattr(session.config, field, value)
 			session.server_tools = previous_server_tools
 			raise HTTPException(status_code=500, detail="failed to persist config") from None
-		return {"config": session.config.redacted()}
+		return {"config": {**session.config.redacted(), "engine": session.engine}}
 
 	@router.post("/sessions/{sid}/model")
 	async def set_model(request: Request, sid: str, req: SetModelRequest):
 		_refuse_inline_credentials(req.api_key, req.api_base, req.model_params)
 		store = resolve_store(request)
 		session = _get(store, sid)
+		engine_before = session.engine
 		model_before = (session.model, session.credential_id, session.reasoning_effort)
 		await session.set_model(
-			req.model, credential_id=req.credential_id, reasoning_effort=req.reasoning_effort
+			req.model,
+			engine=req.engine,
+			credential_id=req.credential_id,
+			reasoning_effort=req.reasoning_effort,
 		)
 		if {"api_key", "api_base", "api", "model_params"} & req.model_fields_set:
 			# replaced as a unit, so no endpoint or params outlive the key they came with
@@ -409,7 +457,12 @@ def create_sessions_router(
 				config.api_key, config.api_base, config.api, config.model_params = previous
 				# the model change is already durable — undo it, or the 500 lies
 				model, credential_id, effort = model_before
-				await session.set_model(model, credential_id=credential_id, reasoning_effort=effort)
+				await session.set_model(
+					model,
+					engine=engine_before if engine_before != "flow" else None,
+					credential_id=credential_id,
+					reasoning_effort=effort,
+				)
 				raise HTTPException(status_code=500, detail="failed to persist config") from None
 		context_window, supports_images = await asyncio.gather(
 			asyncio.to_thread(context_window_for, session.model),
@@ -430,17 +483,31 @@ def create_sessions_router(
 		return await _finish(session, handle, wait)
 
 	@router.post("/sessions/{sid}/cancel_pending")
-	async def cancel_pending(request: Request, sid: str):
+	async def cancel_pending(request: Request, sid: str, req: TurnRequest | None = None):
 		session = _get(resolve_store(request), sid)
-		if await session.cancel_pending():
+		if await session.cancel_pending(**(req.model_dump() if req else {})):
 			return {"status": "cancelled"}
 		return {"status": session.state}
 
 	@router.post("/sessions/{sid}/tool_result")
 	async def tool_result(request: Request, sid: str, req: ToolResultRequest):
-		if not resolve_store(request).exists(sid):
+		store = resolve_store(request)
+		if not store.exists(sid):
 			raise HTTPException(status_code=404, detail="session not found")
 		result = {"content": req.content, "is_error": req.is_error}
+		if req.details:
+			result["details"] = req.details
+		if req.secrets:
+			if not is_waiting(sid, req.token):  # no run would end their files
+				return {"delivered": False}
+			from flow_harness.agent.client_tools import notify_private
+
+			session = _get(store, sid)
+			config, engine, token = session.config, session.engine, req.token
+			handles = session.private.keep(
+				req.secrets, req.shown, lambda where: notify_private(config, sid, token, engine, where)
+			)
+			result["content"] += "".join(f"\n- {name}: {handle}" for name, handle in handles.items())
 		return {"delivered": deliver_result(sid, req.token, result)}
 
 	@router.post("/sessions/{sid}/tool_waiting")
@@ -450,17 +517,44 @@ def create_sessions_router(
 		return {"waiting": is_waiting(sid, req.token)}
 
 	@router.get("/sessions/{sid}/entries")
-	async def entries(request: Request, sid: str, since: int = 0, path: Literal["active", "all"] = "active"):
+	async def entries(
+		request: Request,
+		sid: str,
+		since: int = 0,
+		path: Literal["active", "all"] = "active",
+		limit: Annotated[int | None, Field(ge=1)] = None,
+		before: int | None = None,
+		reach: int | None = None,
+	):
+		"""`limit` pages the active view by runs: the last `limit` runs, or those before the row `before`; the page
+		goes back as far as the run that holds the row `reach`."""
 		session = _get(resolve_store(request), sid)
 		if path == "active" and since:
 			raise HTTPException(
 				status_code=422,
 				detail="the active view is a snapshot; catch up over /stream or path=all",
 			)
+		if (limit is not None or before is not None or reach is not None) and (
+			path != "active" or limit is None
+		):
+			raise HTTPException(status_code=422, detail="a page is of the active view and has a limit")
 		snapshot = session.event_snapshot(since)
 		if path == "active":
 			snapshot["entries"] = active_path(snapshot["entries"])
+			if limit is not None:
+				snapshot.update(runs_page(snapshot["entries"], limit, before, reach))
 		return snapshot
+
+	@router.get("/sessions/{sid}/find")
+	async def find(request: Request, sid: str, q: str, limit: Annotated[int, Field(ge=1, le=100)] = 30):
+		"""Where the words are said in the conversation (the active view), newest first."""
+		session = _get(resolve_store(request), sid)
+		# the log's read and the scan stay off the event loop
+		return {
+			"matches": await asyncio.to_thread(
+				lambda: find_in_path(active_path(session.log.read_since(0)), q, limit)
+			)
+		}
 
 	@router.get("/sessions/{sid}/file/diff", dependencies=gate(policy.fs_api))
 	async def file_diff(request: Request, sid: str, path: str, since: int = 0):
@@ -503,11 +597,11 @@ def create_sessions_router(
 
 
 async def _finish(session: Session, handle: RunHandle, wait: bool) -> dict:
-	"""The handle's status; with `?wait=true`, a started run is drained and summarized."""
+	"""The handle's status and run; with `?wait=true`, a started run is drained and summarized."""
 	if wait and handle.task is not None:
 		await handle.task
 		return _summary(session, handle.from_seq)
-	return {"status": handle.status}
+	return {"status": handle.status, **({"run_id": handle.run_id} if handle.run_id else {})}
 
 
 def _summary(session: Session, from_seq: int) -> dict:

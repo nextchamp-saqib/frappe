@@ -27,6 +27,7 @@ from flow_harness.path_policy import canonical_path, is_path_allowed, normalize_
 from flow_harness.session.attachments import AttachmentStore
 from flow_harness.session.cache import SessionCache
 from flow_harness.session.config import SessionConfig
+from flow_harness.session.drain import draining
 from flow_harness.session.log import SessionLog
 from flow_harness.session.prompt import build_system_prompt
 from flow_harness.session.session import Session, SessionConflict
@@ -39,7 +40,7 @@ from flow_harness.session.skills import (
 	sorted_skills,
 )
 from flow_harness.session.workspaces import WorkspaceRegistry
-from flow_harness.tools import Tool, select_tools
+from flow_harness.tools import BUILTIN_TOOLS, BUNDLED_TOOLS, Tool, select_tools
 from flow_harness.tools.builtins.subagent import describe_agents, subagent
 
 # client-provided session ids land in on-disk filenames — keep them to a safe slug so a
@@ -104,6 +105,7 @@ class SessionStore:
 		extension_paths: builtins.list[str] | None = None,
 		extensions_enabled: bool = False,
 		tool_allowlist: Collection[str] | None = None,
+		engines: Collection[str] | None = ("claude-code",),
 		callback_hosts: Collection[str] | None = None,
 		callback_headers: Mapping[str, str] | None = None,
 		read_site_token: Callable[[], str | None] | None = None,
@@ -125,6 +127,8 @@ class SessionStore:
 		self.ignore_hidden_files = ignore_hidden_files
 		# (ServerPolicy.tool_allowlist). None = uncapped.
 		self.tool_allowlist = frozenset(tool_allowlist) if tool_allowlist is not None else None
+		# (ServerPolicy.engines). None = any engine.
+		self.engines = frozenset(engines) if engines is not None else None
 		# (ServerPolicy.callback_hosts). None = any host.
 		self.callback_hosts = frozenset(callback_hosts) if callback_hosts is not None else None
 		# (Tenant.callback_headers), over each session's own
@@ -138,11 +142,19 @@ class SessionStore:
 		# one budget for the whole process; site partitions draw on it (see cache.py)
 		self._session_cache = session_cache or SessionCache(server_config.SESSION_CACHE_MB * 1024 * 1024)
 		self._cache = self._session_cache.partition()
+		self.drain_path = Path(self.data_dir) / "drain"
 		self.closing = asyncio.Event()  # set when the daemon shuts down; ends every event stream
+
+	def draining(self) -> bool:
+		return draining(self.drain_path)
 
 	def has_running(self) -> bool:
 		"""Whether any site's session is running a turn."""
 		return self._session_cache.has_running()
+
+	def running_ids(self) -> set[str]:
+		"""The running sessions of every site."""
+		return self._session_cache.running_ids()
 
 	def allows_tool(self, name: str) -> bool:
 		"""The cap applies to built-in tools; a tool a loaded extension registers passes,
@@ -207,6 +219,7 @@ class SessionStore:
 			extension_paths=[*self._extension_paths, *(path for path in extensions if os.path.exists(path))],
 			extensions_enabled=self._extensions_enabled,
 			tool_allowlist=self.tool_allowlist,
+			engines=self.engines,
 			callback_hosts=callback_hosts if callback_hosts is not None else self.callback_hosts,
 			callback_headers=callback_headers,
 			read_site_token=read_site_token,
@@ -214,6 +227,7 @@ class SessionStore:
 			session_cache=self._session_cache,
 		)
 		partition.closing = self.closing
+		partition.drain_path = self.drain_path
 		return partition
 
 	def create(self, config: SessionConfig) -> Session:
@@ -233,17 +247,29 @@ class SessionStore:
 		return await asyncio.to_thread(self._discover_skills, config)
 
 	def _validate_create_config(self, config: SessionConfig) -> None:
-		self._validate_cwd(config.cwd)
+		self._validate_engine(config)
 		self._validate_skill_paths(config)
 		self._validate_tools(config)
 		self._validate_callback(config)
+
+	def _validate_engine(self, config: SessionConfig) -> None:
+		"""Flow's loop is held to the roots. Another engine reads and writes as this user whatever
+		its cwd is, so the fence would promise what it cannot keep: the operator allows it or not."""
+		if config.engine == "flow":
+			self._validate_cwd(config.cwd)
+			return
+		if self.engines is not None and config.engine not in self.engines:
+			raise PolicyError(f"engine {config.engine!r} is not allowed by server policy")
+		asking = sorted(set(config.confirm_tools) & (BUILTIN_TOOLS.keys() | BUNDLED_TOOLS.keys()))
+		if asking:  # fail here rather than run them unasked
+			raise ValueError(f"engine {config.engine!r} cannot ask before its own tools: {', '.join(asking)}")
 
 	def _validate_tools(self, config: SessionConfig) -> None:
 		"""Reject tools the client asked for that the policy does not allow.
 
 		A client that never set `tools` is fine — its default list is clamped
 		at create instead of erroring. `extension_tools` is explicit whenever sent."""
-		if self.tool_allowlist is None:
+		if self.tool_allowlist is None or config.engine != "flow":
 			return
 		requested = set(config.tools) if "tools" in config.model_fields_set else set()
 		requested.update(config.extension_tools or ())
@@ -297,7 +323,8 @@ class SessionStore:
 		)
 
 	def _compose_tools(self, config: SessionConfig) -> dict[str, Tool]:
-		selected = select_tools(config.tools)
+		# another engine brings its own built-ins; `tools` only says which
+		selected = select_tools(config.tools if config.engine == "flow" else [])
 		if subagent.name in selected:  # its description lists the session's agents
 			tool = copy.copy(subagent)
 			tool.description = describe_agents(config.subagents)
@@ -314,7 +341,7 @@ class SessionStore:
 		return self._compose_tools(config)
 
 	def _create_with_skills_catalog(self, config: SessionConfig, skill_catalog: SkillCatalog) -> Session:
-		if self.tool_allowlist is not None:
+		if self.tool_allowlist is not None and config.engine == "flow":
 			# persist the effective builtin list, so meta and API echoes tell the truth
 			config = config.model_copy(
 				update={"tools": [name for name in config.tools if self.allows_tool(name)]}
@@ -367,7 +394,8 @@ class SessionStore:
 			raise KeyError(sid)
 		with open(paths.meta, encoding="utf-8") as f:
 			config = self._apply_site_settings(SessionConfig.model_validate(json.load(f)))
-		self._validate_cwd(config.cwd)
+		if config.engine == "flow":
+			self._validate_engine(config)
 		self._validate_skill_paths(config)
 		self._validate_callback(config)  # a stored session must not outlive a tightened fence
 		session = self._build(
@@ -383,7 +411,7 @@ class SessionStore:
 	def _apply_site_settings(self, config: SessionConfig) -> SessionConfig:
 		"""A stored session with its cwd in the site's current folder and the site's callback headers."""
 		update: dict[str, object] = {}
-		if self._relocate is not None:
+		if self._relocate is not None and config.engine == "flow":
 			update["cwd"] = self._relocate(config.cwd)
 		if self.callback_headers:
 			update["callback_headers"] = {**config.callback_headers, **self.callback_headers}
@@ -548,7 +576,9 @@ class SessionStore:
 			on_settled=self._session_settled,
 			on_first_message=self._first_message,
 			compose_tools=self._compose_tools,
+			validate_engine=self._validate_engine,
 			run_end_marker=Path(paths.run_end_marker),
+			draining=self.draining,
 		)
 
 	def _session_settled(self, session: Session) -> None:

@@ -25,9 +25,10 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
+from flow_harness import claude_code, codex
 from flow_harness import config as server_config
 from flow_harness.agent import loop
-from flow_harness.agent.client_tools import notify_run_ended
+from flow_harness.agent.client_tools import message_came, notify_run_ended
 from flow_harness.agent.loop import AfterHook, BeforeHook
 from flow_harness.events import (
 	AnyEvent,
@@ -69,7 +70,9 @@ from flow_harness.session.attachments import (
 )
 from flow_harness.session.config import SessionConfig
 from flow_harness.session.log import SessionLog
+from flow_harness.session.private import PrivateValues
 from flow_harness.session.prompt import doc_roots
+from flow_harness.session.requests import Requests
 from flow_harness.session.skills import (
 	Skill,
 	SkillCatalog,
@@ -90,6 +93,9 @@ _SUBSCRIBER_QUEUE_SIZE = 256
 INTERRUPTED = "The flow server stopped before this run ended."
 
 
+ENGINES = {"flow": loop, "claude-code": claude_code, "codex": codex}
+
+
 class SessionState(StrEnum):
 	IDLE = "idle"
 	RUNNING = "running"
@@ -98,6 +104,14 @@ class SessionState(StrEnum):
 
 class SessionConflict(Exception):
 	"""The session's current state does not admit the requested operation."""
+
+
+class StateMoved(SessionConflict):
+	"""The turn is not the one the caller meant. Nothing was done: look again, then decide anew."""
+
+
+class DaemonDraining(Exception):
+	"""The daemon is finishing its active runs before a restart."""
 
 
 class ResumeError(ValueError):
@@ -139,11 +153,12 @@ def validate_resume(
 class RunHandle:
 	"""What `run`/`resume` hand back: the started operation's task, or confirmation the
 	message was steered into the already-active run or the answers reached a paused
-	sub-agent."""
+	sub-agent. A request sent again gets its first answer."""
 
 	status: Literal["started", "steered", "resumed"]
 	from_seq: int  # the log cursor before the operation; replay from here to watch it
 	task: asyncio.Task[None] | None = None
+	run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -212,12 +227,15 @@ class Session:
 		persist_skill_catalog: Callable[[Session], None] | None = None,
 		on_settled: Callable[[Session], None] | None = None,
 		on_first_message: Callable[[Session], None] | None = None,
+		validate_engine: Callable[[SessionConfig], None] | None = None,
 		compose_tools: Callable[[SessionConfig], dict[str, Tool]],
 		run_end_marker: Path,
+		draining: Callable[[], bool] | None = None,
 	):
 		self.id = sid
 		self.config = config
 		self.log = log
+		self._draining = draining
 		self.run_end_marker = run_end_marker  # present while a run end is unconfirmed
 		self._seq_before_last_run = 0  # the log's latest seq when the last run started
 		self.event_sink = event_sink
@@ -237,9 +255,13 @@ class Session:
 		self._subagent_runner = SubagentRunner(
 			self._commit, _run_error, compose_tools, log, config.max_concurrent_subagents
 		)
-		self.transcript = Transcript.replay(log)
+		rows = log.read_since(0)
+		self.transcript = Transcript.replay(log, rows=rows)
+		self.requests = Requests(rows)
 		self.abort_signal = asyncio.Event()
 		self._budget = loop.TokenBudget(config.token_budget)
+		self._background = loop.Background()
+		self.private = PrivateValues()  # what the user gave the run going, in private
 		self._operation_lock = asyncio.Lock()
 		self._task: asyncio.Task[None] | None = None
 		self._title_task: asyncio.Task[None] | None = None
@@ -247,7 +269,10 @@ class Session:
 		# a model object the Agent API or a test passed to the latest run; None builds it by name
 		self._run_model: Model | None = None
 		self._operation_type: Literal["run", "compact"] = "run"
+		# the module whose run, resume and compact yield a run's events
+		self._validate_engine = validate_engine
 		self._steering_queue: deque[_QueuedSteering] = deque()
+		self._steering_ready = asyncio.Event()
 		self._subscribers: set[asyncio.Queue[AnyEvent | None]] = set()
 		self._preview_replay: list[AnyEvent] = []
 		self._stream_id = uuid.uuid4().hex
@@ -275,6 +300,10 @@ class Session:
 		return self.state is SessionState.RUNNING
 
 	@property
+	def background(self) -> loop.Background:
+		return self._background if self.is_running else loop.Background()
+
+	@property
 	def in_use(self) -> bool:
 		"""Something in this process still needs the object itself: a run, a live
 		stream, or a title or replies being written. Anything else can be rebuilt from the log."""
@@ -288,6 +317,21 @@ class Session:
 		"""An `in_use` reason cleared; the store may now re-cost or drop this object."""
 		if self._on_settled is not None:
 			self._on_settled(self)
+
+	@property
+	def engine(self):
+		return self.transcript.engine or self.config.engine
+
+	@property
+	def _engine(self):
+		return ENGINES[self.engine]
+
+	def _check_engine(self, engine):
+		if engine != self.config.engine:
+			if "flow" in (engine, self.config.engine) or engine not in ENGINES:
+				raise SessionConflict("Only external engines can switch")
+		if self._validate_engine and engine != "flow":
+			self._validate_engine(self.config.model_copy(update={"engine": engine}))
 
 	@property
 	def model(self) -> str:
@@ -315,24 +359,52 @@ class Session:
 		message: str,
 		*,
 		attachment_ids: list[str] | None = None,
+		source: dict | None = None,
+		request_id: str | None = None,
+		expect: Literal["start", "join"] | None = None,
+		after_seq: int | None = None,
 		model: Model | None = None,
 		before_tool_call: BeforeHook | None = None,
 		after_tool_call: AfterHook | None = None,
 	) -> RunHandle:
-		"""Start a turn — or steer the message into the turn already running."""
+		"""Start a turn — or steer the message into the turn already running. `source` says an app wrote it.
+
+		`request_id` is the caller's own id for this message: sent again, it gets the first answer and is
+		not taken twice. `expect` says which of the two the caller means, and `after_seq` up to which entry
+		it knows the log: when no such turn can take the message, or a run began or ended since, `StateMoved`."""
 		async with self._operation_lock:
+			if request_id is not None:
+				first = self.requests.outcome(request_id)
+				if first["state"] in ("recorded", "waiting"):
+					return RunHandle(
+						status=first["status"], from_seq=self.log.latest_seq, run_id=first["run_id"]
+					)
+			self._check_expected(expect, after_seq)
+			conflict = SessionConflict if expect is None else StateMoved
 			if self.state is SessionState.PAUSED:
-				raise SessionConflict("run is paused for approval; resolve it with resume")
+				raise conflict("run is paused for approval; resolve it with resume")
 			if self.state is SessionState.RUNNING:
 				if self.abort_signal.is_set():
-					raise SessionConflict("run is aborting")
+					raise conflict("run is aborting")
 				if self._operation_type != "run":
 					# compaction never drains steering; "steered" would delay or lose the message
-					raise SessionConflict("compaction is in progress; run again when it finishes")
+					raise conflict("compaction is in progress; run again when it finishes")
 				user_message, owned_attachment_claims = self._user_message(message, attachment_ids or [])
+				user_message = user_message.model_copy(
+					update={"steered": True, "source": source, "request_id": request_id}
+				)
+				if request_id is not None:
+					self.requests.take(request_id)
 				self._steering_queue.append(_QueuedSteering(user_message, owned_attachment_claims))
-				return RunHandle(status="steered", from_seq=self.log.latest_seq)
+				self._steering_ready.set()
+				if source is None:
+					message_came(self.id)
+				return RunHandle(
+					status="steered", from_seq=self.log.latest_seq, run_id=self.requests.turn.run_id
+				)
+			self._require_admission()
 			user_message, _ = self._user_message(message, attachment_ids or [])
+			user_message = user_message.model_copy(update={"source": source, "request_id": request_id})
 			should_title = self._should_title()
 			# a rewind to the start empties the transcript, not the log
 			if (
@@ -344,7 +416,7 @@ class Session:
 			self._budget = loop.TokenBudget(self.config.token_budget)
 			inputs = self._loop_inputs(model, before_tool_call, after_tool_call)
 			self._run_model = model
-			handle = self._start_operation(loop.run(user_message, inputs))
+			handle = self._start_operation(self._engine.run(user_message, inputs), request_id=request_id)
 			if should_title:
 				self._start_titling(user_message.text)
 			return handle
@@ -368,15 +440,35 @@ class Session:
 				return RunHandle(status="resumed", from_seq=self.log.latest_seq)
 			if self.state is SessionState.RUNNING:
 				raise SessionConflict("run is not paused")
+			self._require_admission()
 			approval = self.transcript.pending_approval
 			validate_resume(approval, approval_seq, answers)
 			assert approval is not None  # narrowed by validate_resume
 			inputs = self._loop_inputs(model, before_tool_call, after_tool_call)
 			self._run_model = model
-			return self._start_operation(loop.resume(approval, answers, inputs))
+			return self._start_operation(
+				self._engine.resume(approval, answers, inputs), resumed=True
+			)
 
-	def abort(self) -> bool:
-		"""Signal the active run to stop; steering that never became durable dies with it."""
+	def _check_expected(self, expect: Literal["start", "join"] | None, after_seq: int | None) -> None:
+		if after_seq is not None and self.requests.turn_seq > after_seq:
+			raise StateMoved(f"a run began or ended after entry {after_seq}")
+		if expect == "start" and self.state is not SessionState.IDLE:
+			raise StateMoved(f"a turn is {self.state}")
+		if expect == "join" and self.state is not SessionState.RUNNING:
+			raise StateMoved(f"no turn is running: the session is {self.state}")
+
+	def _check_turn(self, request_id: str | None, run_id: str | None) -> None:
+		"""A named turn must be the latest one, whatever its state."""
+		if request_id is not None and self.requests.turn.request_id != request_id:
+			raise StateMoved(f"the latest turn is not the one that request {request_id} began")
+		if run_id is not None and self.requests.turn.run_id != run_id:
+			raise StateMoved(f"the latest run is not {run_id}")
+
+	def abort(self, request_id: str | None = None, *, run_id: str | None = None) -> bool:
+		"""Signal the active run to stop; steering that never became durable dies with it. With
+		`request_id`, only the turn that request began, or with `run_id` that run: another one is left alone (`StateMoved`)."""
+		self._check_turn(request_id, run_id)
 		if not self.is_running:
 			return False
 		self.abort_signal.set()
@@ -400,7 +492,9 @@ class Session:
 			if candidate.missing_results() or candidate.pending_approval is not None:
 				raise RewindError(f"entry {target_seq} leaves tool calls unanswered")
 			# the branch point the target resolved to: a marker never anchors a chain
+			self._check_engine(candidate.engine or self.config.engine)
 			self._commit(Rewind(target_seq=candidate.leaf_seq))
+			candidate.engine_tail = self.transcript.engine_tail
 			self.transcript = candidate
 
 	async def set_model(
@@ -408,6 +502,7 @@ class Session:
 		model: str,
 		credential_id: str | None = None,
 		reasoning_effort: ReasoningEffort | None = None,
+		engine: Literal["claude-code", "codex"] | None = None,
 	) -> None:
 		"""Select the model (with credential and reasoning effort) for runs from here on —
 		a durable entry, so it survives restarts and rewinds away with its branch."""
@@ -416,14 +511,30 @@ class Session:
 		async with self._operation_lock:
 			if self.state is SessionState.RUNNING:
 				raise SessionConflict("a run is already active")
-			if (model, credential_id, reasoning_effort) == (
+			# The built-in loop also has a codex provider. A prefix there never grants an external engine.
+			prefix = model.partition("/")[0]
+			if (
+				engine is None
+				and self.engine != "flow"
+				and "/" in model
+				and prefix in ("claude-code", "codex")
+			):
+				engine = prefix
+			engine = engine or self.engine
+			self._check_engine(engine)
+			if engine == self.engine and (model, credential_id, reasoning_effort) == (
 				self.model,
 				self.credential_id,
 				self.reasoning_effort,
 			):
 				return
 			self._commit(
-				ModelChanged(model=model, credential_id=credential_id, reasoning_effort=reasoning_effort)
+				ModelChanged(
+					engine=engine if engine != self.engine else None,
+					model=model,
+					credential_id=credential_id,
+					reasoning_effort=reasoning_effort,
+				)
 			)
 
 	async def compact(
@@ -441,18 +552,20 @@ class Session:
 				raise SessionConflict("run is paused for approval; resolve it before compacting")
 			if not self.transcript.messages:
 				raise SessionConflict("nothing to compact")
+			self._require_admission()
 			inputs = self._loop_inputs(model, None, None)
 			return self._start_operation(
-				loop.compact(instructions, inputs),
+				self._engine.compact(instructions, inputs),
 				operation_type="compact",
 			)
 
-	async def cancel_pending(self) -> bool:
+	async def cancel_pending(self, request_id: str | None = None, *, run_id: str | None = None) -> bool:
 		"""Abandon a paused run's approval batch: answer every undecided call with a
 		cancellation so the transcript closes and the session returns to idle, dropping any
 		steering that waited on it. While the session runs, this abandons the batches its
-		sub-agents wait on instead."""
+		sub-agents wait on instead. `request_id` or `run_id` names the turn, as for `abort`."""
 		async with self._operation_lock:
+			self._check_turn(request_id, run_id)
 			if self.state is SessionState.RUNNING:
 				if self._subagent_runner.cancel_pending():
 					return True
@@ -465,6 +578,7 @@ class Session:
 					ToolResult(tool_call_id=call.id, name=call.name, content=CANCELLED, is_error=True)
 				)
 			self._discard_steering()
+			self.requests.drop_waiting()
 			return True
 
 	def report_run_end(self) -> None:
@@ -535,12 +649,16 @@ class Session:
 
 	def _commit(self, event: AnyEvent) -> None:
 		"""Persist (if durable), fold into the transcript, fan out, forward to the sink."""
+		if self.private and isinstance(event, (TextDelta, ThinkingDelta)):
+			return  # a value can span chunks. Publish only the masked complete message.
+		self.private.hide_in(event)
 		if event.durable:
 			if isinstance(event, RunStarted) and event.subagent_id is None and self.config.notify_run_ended:
 				self.run_end_marker.touch()  # before the row, so a crash from here on is still reported
 				self._seq_before_last_run = self.log.latest_seq
 			event.parent_seq = self.transcript.leaf_seq  # after a rewind, not the last row
 			self.log.append(event)
+			self.requests.observe(event)
 			if event.subagent_id is None and isinstance(event, (RunStarted, AssistantMessage, RunEnded)):
 				self._preview_replay.clear()
 			self.transcript.record(event)
@@ -589,19 +707,30 @@ class Session:
 
 	# --- driving one admitted operation -----------------------------------
 
+	def _require_admission(self) -> None:
+		self._check_engine(self.engine)
+		if self._draining is not None and self._draining():
+			raise DaemonDraining
+
 	def _start_operation(
 		self,
 		events: AsyncIterator[AnyEvent],
 		*,
 		operation_type: Literal["run", "compact"] = "run",
+		request_id: str | None = None,
+		resumed: bool = False,
 	) -> RunHandle:
 		from_seq = self.log.latest_seq
+		run_id = uuid.uuid4().hex[:12]
+		self.requests.begin(run_id, request_id, resumed=resumed)
+		if request_id is not None:
+			self.requests.take(request_id)
 		self._operation_type = operation_type
 		task = asyncio.create_task(self._drive(events, operation_type=operation_type))
 		task.add_done_callback(_mark_retrieved)
 		task.add_done_callback(self._settled)
 		self._task = task
-		return RunHandle(status="started", from_seq=from_seq, task=task)
+		return RunHandle(status="started", from_seq=from_seq, task=task, run_id=run_id)
 
 	def _loop_inputs(
 		self, model: Model | None, before_tool_call: BeforeHook | None, after_tool_call: AfterHook | None
@@ -609,10 +738,19 @@ class Session:
 		"""Prepare a fresh operation's inputs — including its own abort signal, so a
 		late abort of the previous run cannot leak into this one."""
 		self.abort_signal = asyncio.Event()
+		self._background = loop.Background()
 		skill_dirs = (skill.base_dir for skill in self.skill_catalog.skills)
 		results_dirs = (self.results_dir,) if self.results_dir else ()
+		ref = self.transcript.engine_ref
+		if not ref and self.engine == "claude-code":
+			ref = self.config.claude_code.continue_from
+		if ref and ref.startswith("codex:") != (self.engine == "codex"):
+			ref = None  # the other engine needs the log as text
 		return loop.LoopInputs(
-			config=self.config,
+			config=self.config
+			if self.engine == self.config.engine
+			else self.config.model_copy(update={"engine": self.engine}),
+			approval_config=self.config,
 			messages=self.transcript.messages,
 			credential_store=self.credential_store,
 			abort=self.abort_signal,
@@ -627,6 +765,8 @@ class Session:
 			context_tokens=self.transcript.context_tokens,
 			context_message_count=self.transcript.context_message_count,
 			next_steering=self._next_steering,
+			steering_ready=self._steering_ready,
+			return_steering=self._return_steering,
 			before_tool_call=before_tool_call,
 			after_tool_call=after_tool_call,
 			resolve_attachment=self.attachment_store.read if self.attachment_store is not None else None,
@@ -636,6 +776,13 @@ class Session:
 			server_tools=self.server_tools,
 			extension_runtime=self.extension_runtime,
 			budget=self._budget,
+			background=self._background,
+			private=self.private,
+			engine_ref=ref,
+			engine_tail=self.transcript.engine_tail,
+			engine_cost=self.transcript.engine_cost,
+			engine_carried=bool(self.config.claude_code.continue_from) and not self.transcript.engine_based,
+			engine_compacted=self.transcript.engine_compacted,
 		)
 
 	async def _store_tool_image(self, name: str, data: bytes) -> AttachmentContent:
@@ -648,6 +795,9 @@ class Session:
 
 	def _next_steering(self) -> UserMessage | None:
 		return self._steering_queue.popleft().message if self._steering_queue else None
+
+	def _return_steering(self, messages: list[UserMessage]) -> None:
+		self._steering_queue.extendleft(_QueuedSteering(message) for message in reversed(messages))
 
 	def _user_message(self, message: str, attachment_ids: list[str]) -> tuple[UserMessage, tuple[str, ...]]:
 		if len(attachment_ids) > MAX_ATTACHMENTS_PER_MESSAGE:
@@ -692,6 +842,7 @@ class Session:
 		claims: list[str] = []
 		for queued in self._steering_queue:
 			claims.extend(queued.owned_attachment_claims)
+			self.requests.drop(queued.message.request_id)
 		self._steering_queue.clear()
 		if claims and self.attachment_store is not None:
 			try:
@@ -707,10 +858,13 @@ class Session:
 		partial = _PartialAssistant()
 		try:
 			async for event in events:
+				if isinstance(event, RunStarted) and event.subagent_id is None:
+					turn = self.requests.turn  # its id was given out at admission
+					event = event.model_copy(update={"run_id": turn.run_id, "request_id": turn.request_id})
 				partial.observe(event)
 				if isinstance(event, AssistantMessage) and event.stop_reason == "aborted":
 					aborted_terminal = True
-				if isinstance(event, RunEnded) and event.reason != "paused":
+				if isinstance(event, RunEnded) and event.subagent_id is None and event.reason != "paused":
 					self._discard_steering()
 				self._commit(event)
 				if (
@@ -719,6 +873,7 @@ class Session:
 					and event.reason == "done"
 					and operation_type == "run"
 					and self.config.suggest_replies
+					and self.config.engine == "flow"  # they are asked of the chat's own model
 					and self.model.partition("/")[0] != "mock"  # mock replies are noise, as with titles
 				):
 					self._start_suggesting()
@@ -733,6 +888,7 @@ class Session:
 		except Exception as error:
 			self._settle(reason="error", error=error)
 		finally:
+			self.private.clear()
 			self.report_run_end()
 
 	def _settle(
@@ -768,6 +924,7 @@ class Session:
 		the first-message fallback — a mock 'title' would be scripted noise."""
 		return (
 			self.config.title is None
+			and (self.config.engine == "flow" or self.config.small_model is not None)
 			and self.model.partition("/")[0] != "mock"
 			and not any(isinstance(m, UserMessage) for m in self.transcript.messages)
 		)

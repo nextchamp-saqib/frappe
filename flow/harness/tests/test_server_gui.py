@@ -4,6 +4,7 @@ context info, and CORS."""
 import asyncio
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from flow_harness.model.auth import resolve_model_auth
@@ -288,6 +289,12 @@ def test_patch_config_persists_every_field_or_none(tmp_path, monkeypatch):
 		) == expected
 		assert set(session.server_tools) == {"grep"}
 
+	# an app's long-lived conversation follows the app's prompt and fence
+	own = {"system_prompt": "You sell.", "claude_code": {"launcher": ["fence"], "tools": ["Read"]}}
+	data = c.patch(f"/sessions/{sid}/config", json=own).json()["config"]
+	assert data["system_prompt"] == "You sell."
+	assert _store(tmp_path).get(sid).config.claude_code.launcher == ["fence"]
+
 	# an empty patch changes nothing
 	assert c.patch(f"/sessions/{sid}/config", json={}).json()["config"] == data
 	# an invalid field is refused before anything is applied
@@ -296,7 +303,7 @@ def test_patch_config_persists_every_field_or_none(tmp_path, monkeypatch):
 	assert c.patch(f"/sessions/{sid}/config", json={"client_tools": tools}).status_code == 400
 	# unknown fields and sessions are rejected
 	assert c.patch(f"/sessions/{sid}/config", json={"model": "x"}).status_code == 422
-	assert c.patch(f"/sessions/{sid}/config", json={"system_prompt": "replace"}).status_code == 422
+	assert c.patch(f"/sessions/{sid}/config", json={"cwd": "/"}).status_code == 422
 	assert c.patch("/sessions/nope/config", json={"approval_mode": "auto_approve"}).status_code == 404
 
 
@@ -358,3 +365,18 @@ def test_tokenless_guard_refuses_foreign_hosts_and_origins(tmp_path):
 	)
 	# the same-origin web UI passes
 	assert c.get("/sessions", headers={"Origin": "http://127.0.0.1:8787"}).status_code == 200
+
+
+def test_draining_refuses_new_runs_until_the_gate_is_released(tmp_path):
+	fcntl = pytest.importorskip("fcntl")
+	client, store = _client(tmp_path)
+	sid = client.post("/sessions", json={"model": "mock", "cwd": str(tmp_path)}).json()["session_id"]
+	with store.drain_path.open("wb") as gate:
+		fcntl.flock(gate, fcntl.LOCK_EX)
+		assert client.get("/healthz?drain=true").json() == {"ok": True, "draining": True, "running": False}
+		response = client.post(f"/sessions/{sid}/run", json={"message": "After the update"})
+		assert response.status_code == 503
+		assert response.json() == {"detail": "daemon_draining"}
+		assert client.get(f"/sessions/{sid}").json()["latest_seq"] == 0
+
+	assert client.post(f"/sessions/{sid}/run?wait=true", json={"message": "After the update"}).is_success

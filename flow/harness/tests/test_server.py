@@ -630,7 +630,7 @@ async def test_a_running_session_steers_runs_and_refuses_state_changes(tmp_path,
 		assert state["state"] == "running"
 		assert state["running"] is True
 		second = await c.post(f"/sessions/{sid}/run", json={"message": "second"})
-		assert second.json() == {"status": "steered"}
+		assert second.json()["status"] == "steered"
 		assert (await c.post(f"/sessions/{sid}/cancel_pending")).status_code == 409
 		assert (await c.post(f"/sessions/{sid}/rewind", json={"target_seq": 1})).status_code == 409
 		assert (await c.delete(f"/sessions/{sid}")).status_code == 409
@@ -676,7 +676,7 @@ async def test_abort_interrupts_stream_clears_steering_and_returns_session_to_id
 		await model.started.wait()
 
 		steered = await client.post(f"/sessions/{sid}/run", json={"message": "discard me"})
-		assert steered.json() == {"status": "steered"}
+		assert steered.json()["status"] == "steered"
 		assert (await client.post(f"/sessions/{sid}/abort")).json() == {"status": "aborting"}
 		await model.cancelled.wait()
 
@@ -770,9 +770,8 @@ async def test_stream_catches_up_from_a_cursor_and_follows_across_runs(tmp_path,
 			await asyncio.sleep(0.01)
 		async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
 			sid = (await client.post("/sessions", json={"cwd": str(tmp_path)})).json()["session_id"]
-			assert (await client.post(f"/sessions/{sid}/run", json={"message": "first"})).json() == {
-				"status": "started"
-			}
+			started = await client.post(f"/sessions/{sid}/run", json={"message": "first"})
+			assert started.json()["status"] == "started"
 			await asyncio.wait_for(model.started.wait(), timeout=2)
 
 			seen = []
@@ -908,6 +907,40 @@ def test_rewind_branches_the_conversation_over_http(tmp_path):
 	assert "rewind" in [r["type"] for r in everything]  # the old branch is still there
 
 	assert c.post(f"/sessions/{sid}/rewind", json={"target_seq": 999}).status_code == 409
+
+
+def test_entries_are_paged_by_runs_and_found_by_words_over_http(tmp_path):
+	c = _client(tmp_path)
+	sid = c.post("/sessions", json={"model": "mock", "cwd": str(tmp_path)}).json()["session_id"]
+	for word in ("alpha", "beta", "gamma"):
+		c.post(f"/sessions/{sid}/run", params={"wait": "true"}, json={"message": f"say {word}"})
+	whole = c.get(f"/sessions/{sid}/entries").json()
+
+	def said(rows):
+		return [r["content"] for r in rows if r["type"] == "user_message"]
+
+	last = c.get(f"/sessions/{sid}/entries", params={"limit": 1}).json()
+	assert said(last["entries"]) == ["say gamma"] and last["earlier"] and last["skipped"]["runs"] == 2
+	assert last["latest_seq"] == whole["latest_seq"]  # the stream starts from the end whatever the page
+	before = c.get(
+		f"/sessions/{sid}/entries", params={"limit": 1, "before": last["entries"][0]["seq"]}
+	).json()
+	assert said(before["entries"]) == ["say beta"] and before["skipped"]["runs"] == 1
+	rest = c.get(
+		f"/sessions/{sid}/entries", params={"limit": 5, "before": before["entries"][0]["seq"]}
+	).json()
+	assert said(rest["entries"]) == ["say alpha"] and not rest["earlier"]
+	assert rest["entries"] + before["entries"] + last["entries"] == whole["entries"]
+	# a page is of the active view
+	assert c.get(f"/sessions/{sid}/entries", params={"limit": 1, "path": "all"}).status_code == 422
+	assert c.get(f"/sessions/{sid}/entries", params={"before": 4}).status_code == 422
+	assert c.get(f"/sessions/{sid}/entries", params={"limit": 0}).status_code == 422
+
+	found = c.get(f"/sessions/{sid}/find", params={"q": "SAY BETA"}).json()["matches"]
+	assert {m["turn"] for m in found} == {before["entries"][1]["seq"]} and "say beta" in found[-1][
+		"snippet"
+	]  # the message, and the reply that echoes it
+	assert c.get(f"/sessions/{sid}/find", params={"q": "nowhere said"}).json() == {"matches": []}
 
 
 def test_compact_verb_summarizes_and_conflicts(tmp_path, monkeypatch):

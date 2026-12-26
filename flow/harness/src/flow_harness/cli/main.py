@@ -290,6 +290,7 @@ def _serve(args) -> None:
 		# deployed skips ~/.flow/extensions; explicit -e paths are an operator opt-in
 		extensions_enabled=policy.extensions and not args.no_extensions,
 		tool_allowlist=policy.tool_allowlist,
+		engines=policy.engines,
 		callback_hosts=policy.callback_hosts,
 	)
 	_report_extension_diagnostics(store.extension_runtime)
