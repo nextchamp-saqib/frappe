@@ -1,20 +1,44 @@
 import DOMPurify from "dompurify"
 import hljs from "highlight.js/lib/common"
-import { marked, Parser, Renderer } from "marked"
+import { Marked, marked, Parser, Renderer } from "marked"
+
+import { escapeHtml, isName } from "./inline.js"
+
+const table = {
+	table(token) {
+		let html = Renderer.prototype.table.call(this, token)
+		// a header-less table arrives as `| | |`: skip the empty strip
+		if (token.header.every((cell) => !cell.text.trim())) html = html.replace(/<thead>[\s\S]*?<\/thead>\n?/, "")
+		// a table segment's wrapper is drawn by MarkdownContent
+		return token.segment ? html : `<div class="flow-md-table">${html}</div>\n`
+	},
+}
 
 marked.setOptions({ gfm: true, breaks: false })
+marked.use({ renderer: table })
 
-marked.use({
+// Text somebody typed: each of its lines is a line, and nothing of it is lost to the form. A tag shows
+// as it was typed, and so does a name such as `__init__`.
+const typed = new Marked({ gfm: true, breaks: true })
+const unlessName = (kind) =>
+	function (token) {
+		return isName(token) ? escapeHtml(token.raw) : Renderer.prototype[kind].call(this, token)
+	}
+typed.use({
 	renderer: {
-		table(token) {
-			let html = Renderer.prototype.table.call(this, token)
-			// a header-less table arrives as `| | |`: skip the empty strip
-			if (token.header.every((cell) => !cell.text.trim())) html = html.replace(/<thead>[\s\S]*?<\/thead>\n?/, "")
-			// a table segment's wrapper is drawn by MarkdownContent
-			return token.segment ? html : `<div class="flow-md-table">${html}</div>\n`
+		...table,
+		html(token) {
+			const text = escapeHtml(token.raw.trimEnd()).replaceAll("\n", "<br>")
+			return token.block ? `<p>${text}</p>\n` : text
 		},
+		strong: unlessName("strong"),
+		del: unlessName("del"),
 	},
 })
+
+// a skill command in typed text, which shows in blue
+export const markSkill = (command) => `\uE000${command}\uE001`
+const drawSkills = (html) => html.replace(/\uE000(\/skill:[^\s<>"&]+)\uE001/g, '<span class="text-ink-blue-6">$1</span>').replace(/[\uE000\uE001]/g, "")
 
 // only the renderer's own class: the model's could pull in the app's styles (a fixed overlay)
 DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
@@ -58,21 +82,25 @@ export function renderMarkdown(text) {
 //   {type: "html", html}          sanitized rendered markdown
 //   {type: "code", code, lang}    fenced or indented code block
 //   {type: "table", html}         table without its scroll wrapper
-//   {type: "list", ordered, start, items}  a list holding code; each item is segments
+//   {type: "list", ordered, start, items}  a list holding code (or, with `foldLists`, a long one); each item is segments
 //   {type: "quote", segments}     a quote holding code
-export function renderMarkdownSegments(text) {
-	return segmentTokens(marked.lexer(text ?? ""), true)
+// `asTyped` is for text a person typed, see above.
+// `foldLists`: a top-level list longer than this many items is a segment too, so the page can fold it
+export function renderMarkdownSegments(text, { asTyped = false, foldLists = 0 } = {}) {
+	const reader = asTyped ? typed : marked
+	return segmentTokens(reader.lexer(text ?? ""), true, reader, foldLists)
 }
 
+const draw = (html, reader) => (reader === typed ? drawSkills(sanitize(html)) : sanitize(html))
 const hasCode = (token) => token.type === "code" || (token.items ?? token.tokens ?? []).some(hasCode)
 
 // `top` is false inside a tight list item, whose text marked leaves unwrapped
-function segmentTokens(tokens, top) {
+function segmentTokens(tokens, top, reader, foldLists = 0) {
 	const segments = []
 	let pending = []
 	const flush = () => {
 		if (!pending.length) return
-		const html = sanitize(new Parser({ ...marked.defaults }).parse(pending, top))
+		const html = draw(new Parser({ ...reader.defaults }).parse(pending, top), reader)
 		pending = []
 		// blank-line tokens between code blocks render as whitespace-only chunks
 		if (html.trim()) segments.push({ type: "html", html })
@@ -80,27 +108,23 @@ function segmentTokens(tokens, top) {
 	for (const token of tokens) {
 		if (token.type === "code") {
 			flush()
-			segments.push({ type: "code", code: token.text, lang: token.lang?.split(/\s+/)[0] || null })
+			segments.push({ type: "code", code: reader === typed ? token.text.replace(/[\uE000\uE001]/g, "") : token.text, lang: token.lang?.split(/\s+/)[0] || null })
 		} else if (token.type === "table") {
 			flush()
-			segments.push({ type: "table", html: sanitize(marked.parser([{ ...token, segment: true }])) })
-		} else if (token.type === "list" && hasCode(token)) {
+			segments.push({ type: "table", html: draw(new Parser({ ...reader.defaults }).parse([{ ...token, segment: true }]), reader) })
+		} else if (token.type === "list" && (hasCode(token) || (foldLists && top && token.items.length > foldLists && !token.items.some((item) => item.task)))) {
 			flush()
-			const items = token.items.map((item) => segmentTokens(item.tokens, item.loose))
+			const items = token.items.map((item) => segmentTokens(item.tokens, item.loose, reader))
 			segments.push({ type: "list", ordered: token.ordered, start: token.start === "" ? 1 : token.start, items })
 		} else if (token.type === "blockquote" && hasCode(token)) {
 			flush()
-			segments.push({ type: "quote", segments: segmentTokens(token.tokens, true) })
+			segments.push({ type: "quote", segments: segmentTokens(token.tokens, true, reader) })
 		} else {
 			pending.push(token)
 		}
 	}
 	flush()
 	return segments
-}
-
-function escapeHtml(code) {
-	return code.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c])
 }
 
 // hljs escapes the source itself, so the returned HTML is v-html safe.

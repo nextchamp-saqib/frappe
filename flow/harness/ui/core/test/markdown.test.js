@@ -95,3 +95,10 @@ test("model HTML can't restyle the page or load anything on render", () => {
 	// an inline data image fetches nothing
 	assert.match(renderMarkdown('<img src="data:image/png;base64,AAAA" alt="d">'), /<img src="data:image\/png;base64,AAAA"/)
 })
+
+test("text a person typed keeps its lines, its tags and its names", () => {
+	const [{ html }] = renderMarkdownSegments("a <Button> in __init__\n**b** and ~/x:~/y\n<script>alert(1)</script>", { asTyped: true })
+	assert.equal(html.trim(), "<p>a &lt;Button&gt; in __init__<br><strong>b</strong> and ~/x:~/y</p>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>")
+	const picture = renderMarkdownSegments("![s](http://x/y.png)", { asTyped: true })[0].html
+	assert.ok(!picture.includes("<img") && picture.includes("http://x/y.png"))
+})
