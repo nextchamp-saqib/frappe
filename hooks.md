@@ -117,6 +117,14 @@ companion off the apps screen; declaring your own rail costs nothing.
    after migrate and app installs. Example: `flow_agents = ["myapp.ai.agents"]`.
 1. `flow_tools` - list of `@tool` functions. Flow saves each as a locked Flow Tool that any agent can use.
    Example: `flow_tools = ["myapp.ai.get_open_todos"]`.
+1. `flow_turn_context` - functions of the session and the person's message, called at each message a person sends.
+   Each returns a short text the agent reads beside that message, or "" when it has nothing; Flow puts them in one
+   `<context>` block at its end, so the cached conversation before it is untouched. Example:
+   `flow_turn_context = ["myapp.ai.what_waits"]`.
+1. `flow_session_config` - functions of the session and its flow server config, called when the session starts; each
+   changes the config in place, such as the engine and the folder it works in. An error stops the session. The bench
+   allows an engine with `"flow_engines": ["claude-code"]` in `common_site_config.json`. Example:
+   `flow_session_config = ["myapp.ai.session_config"]`.
 
 #### Notifications
 

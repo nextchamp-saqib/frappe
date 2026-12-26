@@ -5,6 +5,7 @@ import json
 from unittest.mock import patch
 
 import frappe
+from frappe.flow import api
 from frappe.flow.daemon.client import DaemonClient, DaemonError
 from frappe.flow.doctype.flow_session_attachment.test_flow_session_attachment import png_bytes
 from frappe.flow.lib.session import load_session, new_session
@@ -328,5 +329,8 @@ class TestLiveSession(LiveServerCase):
 			[(b["type"], b.get("kind")) for b in message["content"]],
 			[("text", None), ("attachment", "image")],
 		)
+		api.sent_image(session.name, message["content"][1]["id"])
+		self.assertEqual(frappe.response.pop("content_type"), "image/png")
+		self.assertTrue(frappe.response.pop("filecontent").startswith(b"\x89PNG"))
 		with patch("frappe.flow.knowledge.attachment_store.delete"):
 			session.delete()

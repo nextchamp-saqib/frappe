@@ -898,7 +898,7 @@ class TestSessionEndpoints(ApiCase):
 				placeholder.iterations,
 				placeholder.daemon_run_id,
 			),
-			(name, "hi", "Manual", "Running", None, 0, None),
+			(name, "hi", "Manual", "Running", None, 0, "r1"),
 		)
 		self.assertEqual(self.daemon.calls[-1], ("run", name, "hi"))
 		# its rows wait for the next sync
@@ -971,7 +971,7 @@ class TestSessionEndpoints(ApiCase):
 		run = api.run(name, "delete it")["run"]
 		self.assertEqual(api.sync_session(name)["runs"][0]["status"], "Paused")
 		doc = frappe.get_doc("Flow Run", run)
-		self.assertEqual((doc.approval_seq, json.loads(doc.questions)), (4, [PENDING]))
+		self.assertEqual((doc.approval_seq, json.loads(doc.questions)), (4, [{**PENDING, "card": None}]))
 		self.assertEqual(api.resume(name, '{"c9": "Approve"}'), {"run": run, "status": "started"})
 		self.assertEqual(
 			[c for c in self.daemon.calls if c[0] == "resume"], [("resume", name, {"c9": "Approve"}, 4)]
@@ -1035,6 +1035,24 @@ class TestSessionEndpoints(ApiCase):
 		api.run(name, "hi")
 		self.assertEqual(api.entries(name, since="2")["entries"][0]["seq"], 3)
 		self.assertEqual(self.daemon.calls[-1], ("entries", name, 2, "active"))
+
+	def test_entries_can_be_paged_by_runs_and_found(self):
+		name = self.create()
+		for message in ("one", "two", "three"):
+			api.run(name, message)
+		page = api.entries(name, limit="1")
+		self.assertEqual([r["content"] for r in page["entries"] if r["type"] == "user_message"], ["three"])
+		self.assertTrue(page["earlier"])
+		self.assertEqual(page["skipped"]["runs"], 2)
+		before = api.entries(name, limit=1, before=str(page["entries"][0]["seq"]))
+		self.assertEqual([r["content"] for r in before["entries"] if r["type"] == "user_message"], ["two"])
+		self.assertEqual(
+			[m["turn"] for m in api.find(name, "TWO")["matches"]][-1], before["entries"][1]["seq"]
+		)
+		self.assertEqual(api.find(name, "  "), {"matches": []})
+		for bad in ({"limit": "x"}, {"limit": 0}, {"limit": 1, "before": "-1"}):
+			with self.assertRaises(frappe.ValidationError):
+				api.entries(name, **bad)
 		self.daemon.running = True
 		self.assertEqual(api.abort(name), {"status": "aborting"})
 
@@ -1152,6 +1170,9 @@ class TestSessionEndpoints(ApiCase):
 
 	def test_delete_session_needs_the_flow_servers_consent(self):
 		name, lost = self.create(), self.create()
+		doc = frappe.get_doc("Flow Session", name)
+		doc.append("messages", {"role": "user", "content": "hi"})
+		doc.save()
 		with patch("frappe.flow.knowledge.attachment_store.delete"):
 			self.daemon.running = True
 			with self.assertRaisesRegex(frappe.ValidationError, "409"):
@@ -1164,6 +1185,8 @@ class TestSessionEndpoints(ApiCase):
 			self.assertEqual(api.delete_session(lost), {"status": "deleted"})
 		self.assertFalse(frappe.db.exists("Flow Session", name))
 		self.assertFalse(frappe.db.exists("Flow Session", lost))
+		deleted = frappe.db.get_value("Deleted Document", {"deleted_name": name}, "data")
+		self.assertEqual(json.loads(deleted)["messages"], [])
 		self.assertEqual(
 			[c for c in self.daemon.calls if c[0] == "delete_session"],
 			[("delete_session", name), ("delete_session", name), ("delete_session", lost)],

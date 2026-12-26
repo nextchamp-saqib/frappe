@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Any
 import frappe
 import frappe.defaults
 from frappe import _
-from frappe.flow.daemon.client import DaemonClient
+from frappe.flow.daemon.client import DaemonClient, DaemonError
+from frappe.flow.lib import private
 from frappe.flow.lib.model import agent_model, default_model_needed
 from frappe.flow.lib.model import is_enabled as flow_is_enabled
-from frappe.flow.lib.session import new_session, sync_with_retry
+from frappe.flow.lib.session import new_session, sync_with_retry, throw_server_error
 from frappe.query_builder.functions import Locate, Lower
 from frappe.utils import cint, escape_html, get_fullname, get_url
 
@@ -253,6 +254,27 @@ def save_secret(session: str, call_id: str, password: str) -> dict[str, bool]:
 	return {"saved": True}
 
 
+@frappe.whitelist()
+def private_asks(session: str) -> list[dict[str, Any]]:
+	"""The cards of the chat that wait for a value only the user has."""
+	return private.of_session(_load_session(session, "write").name)
+
+
+@frappe.whitelist(methods=["POST"])
+def give_private(ask: str, secrets: dict[str, str] | str) -> dict[str, str]:
+	"""Hand what the user typed into a private card to the call that waits, keyed by the labels of its boxes.
+	Named `secrets` so logs mask it; it is taken off the request too, which the recorder keeps."""
+	frappe.local.form_dict.pop("secrets", None)
+	if isinstance(secrets, str):
+		secrets = json.loads(secrets)
+	return {"status": private.give(ask, secrets)}
+
+
+@frappe.whitelist(methods=["POST"])
+def decline_private(ask: str) -> dict[str, str]:
+	return {"status": private.decline(ask)}
+
+
 def _waiting_call(doc: FlowSession, call_id: str) -> dict[str, Any] | None:
 	"""The call `call_id` still waiting for its card, the run's own or a sub-agent's, from the
 	flow server's log; a sub-agent's batch is not kept on the Flow Run."""
@@ -295,10 +317,53 @@ def compact(session: str) -> dict[str, Any]:
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def entries(session: str, since: int | str = 0, path: str = "active") -> dict[str, Any]:
+def entries(
+	session: str,
+	since: int | str = 0,
+	path: str = "active",
+	limit: int | str | None = None,
+	before: int | str | None = None,
+	reach: int | str | None = None,
+) -> dict[str, Any]:
 	if path not in ("active", "all"):
 		frappe.throw(_("Path must be active or all."), title=_("Invalid Path"))
-	return _load_session(session, "read").entries(since=cint(since), path=path)
+	# a page is the last `limit` runs of the active view, or those before the row `before`
+	if any(value is not None and not str(value).isdecimal() for value in (limit, before, reach)):
+		frappe.throw(_("A page's limit, before and reach must be whole numbers."), title=_("Invalid Page"))
+	if limit is not None and not cint(limit):
+		frappe.throw(_("A page's limit must be at least one run."), title=_("Invalid Page"))
+	return _load_session(session, "read").entries(
+		since=cint(since),
+		path=path,
+		limit=cint(limit) if limit is not None else None,
+		before=cint(before) if before is not None else None,
+		reach=cint(reach) if reach is not None else None,
+	)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def find(session: str, query: str) -> dict[str, Any]:
+	"""Where the words are said in the chat, newest first: the row, and the message its turn began with."""
+	if not isinstance(query, str) or not query.strip():
+		return {"matches": []}
+	return _load_session(session, "read").find(query)
+
+
+@frappe.whitelist(methods=["GET"])
+def sent_image(session: str, image: str) -> None:
+	"""An image a message of this session was sent with, for its bubble."""
+	doc = _load_session(session, "read")
+	try:
+		with DaemonClient.for_site() as client:
+			content, mime = client.read_attachment(doc.name, image)
+	except DaemonError as exc:
+		if exc.status == 404:
+			raise frappe.DoesNotExistError from None
+		throw_server_error(exc)
+	# a download, so that no file of a chat ever opens as a page of the site
+	frappe.response.update(
+		{"type": "download", "filename": "image", "filecontent": content, "content_type": mime}
+	)
 
 
 @frappe.whitelist(methods=["GET", "POST"])

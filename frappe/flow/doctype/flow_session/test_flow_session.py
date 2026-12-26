@@ -439,6 +439,28 @@ class TestFlowSessionOnTheServer(IntegrationTestCase):
 			("run", self.session.name, "a week later\n<today>Today is Monday, 2026-11-30.</today>"),
 		)
 
+	def test_chat_adds_what_apps_say_beside_a_persons_message(self):
+		said.clear()
+		here = "frappe.flow.doctype.flow_session.test_flow_session."
+		hooks = {"flow_turn_context": [here + "_waits", here + "_broken", here + "_nothing"]}
+		with self.patch_hooks(hooks):
+			self.session.chat("Which suppliers do we owe?")
+			self.assertEqual(
+				self.calls("run")[-1],
+				(
+					"run",
+					self.session.name,
+					"Which suppliers do we owe?\n<context>\nA question from the team waits on them.\n</context>",
+				),
+			)
+			self.assertEqual(said, [(self.session.name, "Which suppliers do we owe?")])
+			# a run no person started carries none
+			self.session.chat("nightly", source="Trigger")
+			self.assertEqual(self.calls("run")[-1], ("run", self.session.name, "nightly"))
+		# with nothing to say, the message goes as typed
+		self.session.chat("hello there")
+		self.assertEqual(self.calls("run")[-1], ("run", self.session.name, "hello there"))
+
 	def test_chat_tells_an_owner_in_another_zone_their_own_date(self):
 		zone = "Etc/GMT+12" if frappe.utils.get_system_timezone() != "Etc/GMT+12" else "Etc/GMT-14"
 		owner = frappe.get_doc(
@@ -541,6 +563,12 @@ class TestFlowSessionOnTheServer(IntegrationTestCase):
 		self.session.chat("hello")
 		self.assertEqual(len(self.calls("run")), 1)
 
+	def test_set_model_can_carry_the_thinking_level(self):
+		self.session.set_model(self.model.name, "high")
+		self.assertEqual(self.calls("set_model")[-1][3]["reasoning_effort"], "high")
+		self.session.set_model(self.model.name)
+		self.assertNotIn("reasoning_effort", self.calls("set_model")[-1][3])
+
 	def test_a_server_refusal_is_a_validation_error(self):
 		for error, message in (
 			(DaemonError(400, "attachment 'x' not found"), "400.*not found"),
@@ -564,6 +592,26 @@ class TestFlowSessionOnTheServer(IntegrationTestCase):
 			self.session.chat("hello")
 		self.assertEqual(caught.exception.http_status_code, 503)
 		self.assertEqual(self.runs(), 0)
+
+
+said = []
+
+
+def _waits(session, message):
+	said.append((session.name, message))
+	return "A question from the team waits on them."
+
+
+def _broken(session, message):
+	raise ValueError
+
+
+def _nothing(session, message):
+	return ""
+
+
+def _run_in_claude_code(session, config):
+	config.update(engine="claude-code", cwd=f"/work/{session.title}", claude_code={"launcher": ["fence"]})
 
 
 class TestFlowSessionServerConfig(IntegrationTestCase):
@@ -611,6 +659,13 @@ class TestFlowSessionServerConfig(IntegrationTestCase):
 
 	def config(self, **fields):
 		return self.session(**fields).server_config()
+
+	def test_an_app_may_set_the_engine_and_folder(self):
+		hook = f"{__name__}._run_in_claude_code"
+		with self.patch_hooks({"flow_session_config": [hook]}):
+			config = self.config()
+		SessionConfig.model_validate(config)
+		self.assertEqual((config["engine"], config["cwd"]), ("claude-code", "/work/Hello"))
 
 	def test_the_config_is_valid_for_the_server(self):
 		frappe.get_doc(
@@ -675,6 +730,10 @@ class TestFlowSessionServerConfig(IntegrationTestCase):
 	def test_only_a_chat_offers_suggested_replies(self):
 		self.assertTrue(self.config()["suggest_replies"])
 		self.assertFalse(self.config(source="Trigger")["suggest_replies"])
+		# an agent may offer none
+		self.agent.suggest_replies = 0
+		self.agent.save()
+		self.assertFalse(self.config()["suggest_replies"])
 
 	def test_the_sites_small_model_travels_with_its_own_credentials(self):
 		self.assertNotIn("small_model", self.config())

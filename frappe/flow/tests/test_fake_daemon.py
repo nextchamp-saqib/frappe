@@ -108,6 +108,7 @@ class FakeDaemon:
 		self.calls = []
 		self.configs = {}
 		self.waiting = True
+		self.held = set()  # the requests steered into the turn going, not in the log yet
 
 	def __enter__(self):
 		return self
@@ -144,9 +145,19 @@ class FakeDaemon:
 			"config": self.configs.get(sid, {}),
 		}
 
-	def entries(self, sid, *, since=0, path="active"):
+	def entries(self, sid, *, since=0, path="active", limit=None, before=None, reach=None):
 		self.calls.append(("entries", sid, since, path))
-		return {"entries": [row for row in self.rows if row["seq"] > since]}
+		rows = [row for row in self.rows if row["seq"] > since]
+		if limit is None:
+			return {"entries": rows}
+		from flow_harness.session.transcript import runs_page
+
+		return runs_page(rows, limit, before, reach)
+
+	def find(self, sid, query):
+		from flow_harness.session.transcript import find_in_path
+
+		return {"matches": find_in_path(self.rows, query)}
 
 	def upload_attachments(self, sid, files):
 		self.calls.append(("upload_attachments", sid, [(name, mime) for name, _data, mime in files]))
@@ -156,34 +167,61 @@ class FakeDaemon:
 		self.calls.append(("cleanup_attachments", sid, attachment_ids))
 		return {"removed": len(attachment_ids)}
 
-	def run(self, sid, message, *, attachments=None):
+	def _requests(self):
+		from flow_harness.session.requests import Requests
+
+		requests = Requests(self.rows)
+		for request_id in self.held:
+			requests.take(request_id)
+		return requests
+
+	def _check_turn(self, request_id, run_id=None):
+		turn = self._requests().turn
+		if (request_id and turn.request_id != request_id) or (run_id and turn.run_id != run_id):
+			raise DaemonError(409, {"error": "state_moved", "message": "another turn"})
+
+	def outcome(self, sid, request_id):
+		self.calls.append(("outcome", sid, request_id))
+		return self._requests().outcome(request_id)
+
+	def run(self, sid, message, *, attachments=None, source=None, **named):
 		call = ("run", sid, message)
 		self.calls.append((*call, attachments) if attachments else call)
+		self.named = named
+		if named.get("expect") == ("start" if self.running else "join"):
+			raise DaemonError(409, {"error": "state_moved", "message": "another turn"})
 		if self.paused:
 			raise DaemonError(409, "run is paused for approval; resolve it with resume")
 		if self.running:
-			return {"status": "steered"}
+			if named.get("request_id"):
+				self.held.add(named["request_id"])
+			return {"status": "steered", "run_id": self._requests().turn.run_id}
 		self.turns += 1
 		rows = self.answer(self.next_seq(), f"r{self.turns}", message)
+		if request_id := named.get("request_id"):
+			for one in rows[:2]:
+				one["request_id"] = request_id
 		self.rows += rows
 		self.paused = bool(
 			rows and rows[-1].get("type") == "run_ended" and rows[-1].get("reason") == "paused"
 		)
-		return {"status": "started"}
+		return {"status": "started", "run_id": f"r{self.turns}"}
 
 	def resume(self, sid, answers, *, approval_seq):
 		self.calls.append(("resume", sid, answers, approval_seq))
 		self.paused = False
 		self.turns += 1
 		self.rows += resumed(self.next_seq(), f"r{self.turns}")
-		return {"status": "started"}
+		return {"status": "started", "run_id": f"r{self.turns}"}
 
-	def abort(self, sid):
+	def abort(self, sid, request_id=None, run_id=None):
 		self.calls.append(("abort", sid))
+		self._check_turn(request_id, run_id)
 		return {"status": "aborting" if self.running else "idle"}
 
-	def cancel_pending(self, sid):
+	def cancel_pending(self, sid, request_id=None, run_id=None):
 		self.calls.append(("cancel_pending", sid))
+		self._check_turn(request_id, run_id)
 		if not self.paused:
 			return {"status": "idle"}
 		self.paused = False

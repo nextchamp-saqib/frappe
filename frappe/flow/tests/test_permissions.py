@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies and contributors
 # License: MIT. See LICENSE
 
+import json
 from unittest.mock import patch
 
 import frappe
@@ -8,7 +9,7 @@ from frappe.flow import api
 from frappe.flow.memory import store as memory_store
 from frappe.flow.permissions import FLOW_USER_ROLE, ensure_flow_role
 from frappe.tests import IntegrationTestCase
-from frappe.utils import get_user_by_email
+from frappe.utils import get_user_by_email, now_datetime
 
 ROLE_DOCTYPES = ("Flow Agent", "Flow Model", "Flow Session", "Flow Run", "Flow Skill")
 
@@ -73,6 +74,16 @@ class TestFlowAccess(IntegrationTestCase):
 		run = frappe.get_doc(
 			{"doctype": "Flow Run", "session": session.name, "source": "Manual", "status": "Completed"}
 		).insert(ignore_permissions=True)
+		ask = frappe.get_doc(
+			{
+				"doctype": "Flow Private Ask",
+				"session": session.name,
+				"title": "the PIN",
+				"reason": "To pair.",
+				"inputs": json.dumps([{"label": "PIN", "secret": True}]),
+				"until": now_datetime(),
+			}
+		).insert(ignore_permissions=True)
 		calls = {
 			"boot": {},
 			"create_session": {"agent": agent},
@@ -102,7 +113,11 @@ class TestFlowAccess(IntegrationTestCase):
 			"attach_file": {"file": "x"},
 			"cleanup_attachments": {"session": session.name},
 			"skills": {"session": session.name},
+			"sent_image": {"session": session.name, "image": "x"},
 			"save_secret": {"session": session.name, "call_id": "c1", "password": "x"},
+			"private_asks": {"session": session.name},
+			"give_private": {"ask": ask.name, "secrets": {"PIN": "x"}},
+			"decline_private": {"ask": ask.name},
 		}
 		# except is_enabled, which every user gets in boot too
 		self.assertEqual(set(calls), set(api.__all__) - {"is_enabled"})

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import redis
 
@@ -16,6 +16,7 @@ from frappe.flow.daemon.lifecycle import _redis_url
 from frappe.flow.lib.review import REVIEW_INSTRUCTIONS
 from frappe.flow.lib.session import (
 	ABANDONED,
+	ENDED,
 	GONE,
 	READ_ONLY,
 	STOPPED,
@@ -28,7 +29,7 @@ from frappe.flow.lib.session import (
 	throw_server_error,
 )
 from frappe.model.document import Document
-from frappe.utils import get_datetime_in_timezone, get_system_timezone, get_weekday, getdate
+from frappe.utils import get_datetime, get_datetime_in_timezone, get_system_timezone, get_weekday, getdate
 from frappe.utils.password import get_decrypted_password
 
 # the session's Approval Mode, as the flow server names it
@@ -36,7 +37,9 @@ APPROVAL_MODES = {"Ask": "ask", "Auto": "auto", "Auto-approve": "auto_approve"}
 
 if TYPE_CHECKING:
 	from frappe.flow.doctype.flow_run.flow_run import FlowRun
+	from frappe.flow.doctype.flow_session_attachment.flow_session_attachment import Turn
 
+TAKEN = ("recorded", "waiting")  # what `outcome` says of a message the flow server has
 COMPACT_INPUT = "/compact"  # a compaction's run has no message of its own
 
 
@@ -90,6 +93,10 @@ class FlowSession(Document):
 			throw_server_error(exc)
 		_delete_runs([self.name])
 		_purge_attachment_chunks(self.name)
+
+	def after_delete(self):
+		# its Deleted Document can't be restored without the runs and the log, so it needn't keep what was said
+		self.messages = []
 
 	def current_model(self) -> str:
 		"""The Flow Model this chat runs on: its own, else its agent's."""
@@ -158,7 +165,7 @@ class FlowSession(Document):
 		from frappe.flow.daemon import lifecycle
 		from frappe.flow.doctype.flow_agent.flow_agent import DEFAULT_MAX_ITERATIONS
 		from frappe.flow.lib.model import is_model_supported, model_config
-		from frappe.flow.tools.builtins import SCREEN_TOOL_SLUG
+		from frappe.flow.tools.builtins import PRIVATE_TOOL_SLUG, SCREEN_TOOL_SLUG
 
 		agent = frappe.get_doc("Flow Agent", self.agent)
 		if not agent.enabled:
@@ -188,13 +195,15 @@ class FlowSession(Document):
 			"user_context": context,
 			"cwd": str(lifecycle.session_root()),
 		}
-		if self.source == "Trigger":  # nobody is there to tap a reply, and no page to read
+		if self.source == "Trigger":  # nobody is there to tap a reply or fill in a card, and no page to read
 			config["suggest_replies"] = False
 			config["client_tools"] = [
-				t for t in config["client_tools"] if t["function"]["name"] != SCREEN_TOOL_SLUG
+				t
+				for t in config["client_tools"]
+				if t["function"]["name"] not in (SCREEN_TOOL_SLUG, PRIVATE_TOOL_SLUG)
 			]
 		else:
-			config["suggest_replies"] = True
+			config["suggest_replies"] = bool(agent.suggest_replies)
 		search_provider = frappe.db.get_single_value("Flow Settings", "search_provider") or "DuckDuckGo"
 		config["web_search"] = {"provider": search_provider.lower()}
 		if search_provider != "DuckDuckGo":
@@ -213,6 +222,9 @@ class FlowSession(Document):
 			config["token_budget"] = agent.token_budget
 		if frappe.conf.flow_callback_timeout:
 			config["callback_timeout"] = frappe.conf.flow_callback_timeout
+		# an error here stops the session: an app may be setting what holds its agent in
+		for path in frappe.get_hooks("flow_session_config"):
+			frappe.get_attr(path)(self, config)
 		return config
 
 	def chat(
@@ -225,26 +237,146 @@ class FlowSession(Document):
 		reference_doctype: str | None = None,
 		reference_name: str | None = None,
 		on_complete: str | None = None,
+		from_app: dict[str, Any] | None = None,
+		request_id: str | None = None,
+		expect: Literal["start", "join"] | None = None,
+		after_seq: int | None = None,
 	) -> FlowRun:
 		"""Start a turn and return its Running Flow Run, or the active run it joined.
+		`from_app` says that an app wrote `input` and not the person, and what the chat draws in its
+		place (`{"kind", "line"}` and the app's own keys): news the agent must hear, such as a job's end.
 		`attachments` are File names whose content travels with this turn; with them, `input`
 		may be empty. Once the run ends, Flow calls the function at the dotted path
-		`on_complete` with it."""
+		`on_complete` with it.
+
+		`request_id` is the caller's own id for this message, kept by the flow server: after a crash or a
+		lost answer, `outcome` says what became of it, and the same call again is taken once and returns the
+		same run (which may have ended: then `on_complete` is not called). `expect` says whether the message
+		is to start a turn or join the one going, and `after_seq` which `last_synced_seq` the caller decided
+		on: if the turn is another by now, the message is not sent and `FlowStateMoved` is raised."""
 		from frappe.flow.doctype.flow_session_attachment.flow_session_attachment import (
 			build_turn,
-			cleanup_indexed_files,
-			hold_sent_files,
 			release_sent_files,
 		)
 		from frappe.flow.doctype.flow_skill.flow_skill import expand_skill_command
-		from frappe.flow.memory.memory import memory_block
 
 		if not (input or "").strip() and not attachments:
 			frappe.throw(_("Message is required."), title=_("Invalid Message"))
 		self._assert_can_run()
+		reply = None
+		if request_id:
+			found = self.outcome(request_id)
+			reply = found if found["state"] in TAKEN else None
+		else:
+			self.sync()
+		turn = None
+		if reply:
+			run = self._run_of(reply)
+			if run and run.status in ENDED:
+				on_complete = None
+		else:
+			turn = build_turn(self, expand_skill_command(self.agent, input), attachments or [])
+			named = {"request_id": request_id, "expect": expect, "after_seq": after_seq}
+			named = {key: value for key, value in named.items() if value is not None}
+			reply = self._send(input, turn, source, from_app, named)
+			if reply.get("status") != "steered" and self._has_run("Running"):
+				# the turn before ended since: its end is not this run's
+				try:
+					self.sync()
+				except (
+					frappe.ValidationError
+				):  # the message is taken: the callback at the run's end syncs again
+					frappe.clear_last_message()
+		if reply.get("status") == "steered":
+			run = self._run_of(reply) or self._active_run()
+			if on_complete and run.status == "Running" and not run.on_complete:  # a run keeps its first
+				run.db_set("on_complete", on_complete)
+		else:
+			run = self._tie(
+				reply,
+				source=source,
+				input=input,
+				trigger=trigger,
+				reference_doctype=reference_doctype,
+				reference_name=reference_name,
+				on_complete=on_complete,
+			)
+		if turn is None:
+			recorded = {row.file for row in self.attachments if row.run == run.name}
+			turn = build_turn(self, input, [file for file in attachments or [] if file not in recorded])
+		if turn.attachment_rows:
+			for row in turn.attachment_rows:
+				_claim_attachment_file(self.name, row["file"])
+				self.append("attachments", {**row, "run": run.name})
+			self._insert_new_rows()
+			session = self.name
+			frappe.db.after_commit.add(lambda: release_sent_files(session))
+		self.db_set("modified", frappe.utils.now())  # lists show the chats last written in first
+		return run
+
+	def outcome(self, request_id: str) -> dict[str, Any]:
+		"""What became of the message sent with `request_id`. `state` is `recorded` (in the flow server's log,
+		at `seq`), `waiting` (held for the turn going, lost if the flow server stops or the turn ends first),
+		`began` (its turn started and broke off with no message in the log: nothing was done, send it again) or
+		`unknown`. `run` is its Flow Run, made here when the call that sent it died before."""
+		self._lock()  # before asking: an answer to a pause gives the turn's run a new id
+		try:
+			with DaemonClient.for_site() as client:
+				found = client.outcome(self.name, request_id)
+		except DaemonError as exc:
+			if exc.status != 404:
+				throw_server_error(exc)
+			found = {"state": "unknown"}
 		self.sync()
-		turn = build_turn(self, expand_skill_command(self.agent, input), attachments or [])
-		turn.message += memory_block(self.agent, self.owner, input) + today_block(self)
+		if found["state"] != "unknown":
+			run = self._run_of(found)
+			if not run and found["state"] == "waiting":  # a recorded one's came with the sync
+				run = self._tie(found, source=self.source)
+			found["run"] = run and run.name
+		return found
+
+	def _run_of(self, reply: dict[str, Any]) -> FlowRun | None:
+		"""The Flow Run of the turn a reply of the flow server names."""
+		if not reply.get("run_id"):
+			return None
+		name = frappe.db.get_value("Flow Run", {"session": self.name, "daemon_run_id": reply["run_id"]})
+		return frappe.get_doc("Flow Run", name) if name else None
+
+	def _tie(self, reply: dict[str, Any], **fields: Any) -> FlowRun:
+		"""The Flow Run of the turn a reply names, with `fields` on it: the one a sync already made from the
+		log, else a new one, so that a turn never gets two."""
+		if run := self._run_of(reply):
+			run.db_set({key: value for key, value in fields.items() if value})
+			return run
+		return frappe.get_doc(
+			{
+				"doctype": "Flow Run",
+				"session": self.name,
+				"status": "Running",
+				"daemon_run_id": reply.get("run_id"),
+				**fields,
+			}
+		).insert(ignore_permissions=True)
+
+	def _has_run(self, status: str) -> bool:
+		return bool(frappe.db.exists("Flow Run", {"session": self.name, "status": status}))
+
+	def _send(
+		self, input: str, turn: Turn, source: str, from_app: dict[str, Any] | None, named: dict[str, Any]
+	) -> dict[str, Any]:
+		"""Hand the turn's message to the flow server, with what Flow and apps say beside it."""
+		from frappe.flow.doctype.flow_session_attachment.flow_session_attachment import (
+			cleanup_indexed_files,
+			hold_sent_files,
+			release_sent_files,
+		)
+		from frappe.flow.memory.memory import memory_block
+
+		turn.message += (
+			memory_block(self.agent, self.owner, input)
+			+ (context_block(self, input) if source == "Manual" else "")
+			+ today_block(self)
+		)
 		hold_sent_files(self.name, [row["file"] for row in turn.attachment_rows])
 		uploaded = []
 		try:
@@ -254,7 +386,7 @@ class FlowSession(Document):
 						uploaded = [
 							a["id"] for a in client.upload_attachments(self.name, turn.images)["attachments"]
 						]
-					reply = client.run(self.name, turn.message, attachments=uploaded)
+					return client.run(self.name, turn.message, attachments=uploaded, source=from_app, **named)
 				except DaemonError:
 					if uploaded:
 						with suppress(DaemonError):
@@ -266,32 +398,6 @@ class FlowSession(Document):
 			if exc.status == 404:
 				frappe.throw(_(READ_ONLY), title=_("Flow Server"))
 			throw_server_error(exc)
-		if reply.get("status") == "steered":
-			run = self._active_run()
-			if on_complete and not run.on_complete:  # a run keeps the first on_complete it is given
-				run.db_set("on_complete", on_complete)
-		else:
-			run = frappe.get_doc(
-				{
-					"doctype": "Flow Run",
-					"session": self.name,
-					"source": source,
-					"input": input,
-					"trigger": trigger,
-					"reference_doctype": reference_doctype,
-					"reference_name": reference_name,
-					"status": "Running",
-					"on_complete": on_complete,
-				}
-			).insert(ignore_permissions=True)
-		if turn.attachment_rows:
-			for row in turn.attachment_rows:
-				_claim_attachment_file(self.name, row["file"])
-				self.append("attachments", {**row, "run": run.name})
-			self.save(ignore_permissions=True)
-			session = self.name
-			frappe.db.after_commit.add(lambda: release_sent_files(session))
-		return run
 
 	def resume(self, answers: dict[str, Any], approval_seq: int | None = None) -> FlowRun:
 		"""Answer the paused run's approval batch, keyed by tool call id; `approval_seq` names
@@ -300,20 +406,32 @@ class FlowSession(Document):
 		sync_with_retry(self)
 		run = self._paused_run(approval_seq)
 		with flow_server() as client:
-			client.resume(self.name, answers, approval_seq=approval_seq or run.approval_seq)
+			reply = client.resume(self.name, answers, approval_seq=approval_seq or run.approval_seq)
 		if run.status == "Paused":
-			run.db_set({"status": "Running", "questions": None, "approval_seq": 0})
+			run.db_set(
+				{
+					"status": "Running",
+					"questions": None,
+					"approval_seq": 0,
+					"daemon_run_id": reply.get("run_id") or run.daemon_run_id,
+				}
+			)
 		return run
 
-	def abort(self) -> str:
-		"""Signal the active turn to stop; its terminal callback records the outcome."""
+	def abort(self, request_id: str | None = None, *, run_id: str | None = None) -> str:
+		"""Signal the active turn to stop; its terminal callback records the outcome. With `request_id`,
+		only the turn that request began, or with `run_id` the run of that `daemon_run_id`: `FlowStateMoved` if
+		another has followed it."""
+		named = _turn_named(request_id, run_id)
 		with flow_server() as client:
-			return client.abort(self.name)["status"]
+			return client.abort(self.name, **named)["status"]
 
-	def cancel_pending(self) -> str:
-		"""Drop the paused run's approval batch: the run is over, stopped by the user."""
+	def cancel_pending(self, request_id: str | None = None, *, run_id: str | None = None) -> str:
+		"""Drop the paused run's approval batch: the run is over, stopped by the user. `request_id` or `run_id`
+		names the turn, as for `abort`."""
+		named = _turn_named(request_id, run_id)
 		with flow_server() as client:
-			status = client.cancel_pending(self.name)["status"]
+			status = client.cancel_pending(self.name, **named)["status"]
 		if status == "cancelled":
 			sync_with_retry(self)
 			call_on_complete(self)
@@ -357,11 +475,12 @@ class FlowSession(Document):
 			frappe.throw(_("This chat's model was deleted. Pick another model."), title=_("Model Deleted"))
 		model_config(self.current_model(), check_permission=not is_open)
 
-	def set_model(self, model: str) -> None:
-		self._send_model(model)
+	def set_model(self, model: str, reasoning_effort: str | None = None) -> None:
+		"""For runs from here on. With `reasoning_effort` the thinking level goes with it; without, the server's default."""
+		self._send_model(model, reasoning_effort)
 		self.db_set("model", model)
 
-	def _send_model(self, model: str) -> None:
+	def _send_model(self, model: str, reasoning_effort: str | None = None) -> None:
 		from frappe.flow.lib.model import model_config
 
 		config = model_config(model)
@@ -373,6 +492,7 @@ class FlowSession(Document):
 				api_base=config["api_base"],
 				model_params=config.get("model_params"),
 				api=config.get("api"),
+				**({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
 			)
 
 	def set_title(self, title: str) -> None:
@@ -392,10 +512,25 @@ class FlowSession(Document):
 			client.patch_config(self.name, approval_mode=APPROVAL_MODES[mode])
 		self.db_set("approval_mode", mode)
 
-	def entries(self, *, since: int = 0, path: str = "active") -> dict[str, Any]:
-		"""The flow server's log: a snapshot of the active branch, or every row after `since`."""
+	def entries(
+		self,
+		*,
+		since: int = 0,
+		path: str = "active",
+		limit: int | None = None,
+		before: int | None = None,
+		reach: int | None = None,
+	) -> dict[str, Any]:
+		"""The flow server's log: a snapshot of the active branch, or every row after `since`. With `limit`, the
+		last `limit` runs of the active branch (before the row `before`, back to the run of the row `reach`): the rest is
+		`earlier`, and `skipped` sums it."""
 		with flow_server() as client:
-			return client.entries(self.name, since=since, path=path)
+			return client.entries(self.name, since=since, path=path, limit=limit, before=before, reach=reach)
+
+	def find(self, query: str) -> dict[str, Any]:
+		"""Where the words are said in the active branch of the log, newest first."""
+		with flow_server() as client:
+			return client.find(self.name, query)
 
 	def system_prompt(self) -> str:
 		"""The prompt the flow server composed for this session, which every request opens with."""
@@ -417,6 +552,7 @@ class FlowSession(Document):
 			fail_running(self.name, GONE)
 			return
 		if rows:
+			self.flags.half_recorded = True  # if this fails, the rows in memory are not the database's
 			LogRecorder(self).record(rows)
 		if not info["running"]:
 			fail_running(self.name, ABANDONED)
@@ -425,22 +561,39 @@ class FlowSession(Document):
 				"Flow Run", filters={"session": self.name, "status": "Paused"}, pluck="name"
 			):
 				frappe.db.set_value("Flow Run", name, {"status": "Failed", "error": STOPPED})
+		changed = {"last_synced_seq": self.last_synced_seq} if rows else {}
 		if info["title"] and info["title"] != self.title:
-			self.title = info["title"]
-		self.flags.ignore_validate = True
-		# a model deleted since must not stop the transcript being recorded
-		self.flags.ignore_links = True
-		self.save(ignore_permissions=True)
+			changed["title"] = info["title"]
+		if rows:
+			self._insert_new_rows()
+		if changed:
+			self.db_set(changed, notify=True)
+		self.flags.half_recorded = False
+
+	def _insert_new_rows(self) -> None:
+		"""Add the rows appended since the lock. A save would write every row of the chat again."""
+		for row in [*self.messages, *self.attachments]:
+			if row.is_new():
+				row.db_insert()
 
 	def _lock(self) -> None:
-		"""Lock this session's row for the transaction and re-read it."""
-		frappe.db.get_value("Flow Session", self.name, "name", for_update=True)
-		self.reload()
+		"""Lock this session's row for the transaction and re-read it, its child rows only if it changed since."""
+		row = frappe.db.get_value("Flow Session", self.name, "*", as_dict=True, for_update=True)
+		if row and not self.flags.half_recorded and get_datetime(row.modified) == get_datetime(self.modified):
+			self.update(row)
+		else:
+			self.reload()
+			if row and get_datetime(row.modified) != get_datetime(self.modified):
+				# the lock sees a commit that this transaction's older snapshot does not: `sync_with_retry`
+				raise frappe.TimestampMismatchError
+			self.flags.half_recorded = False
 		files = {row.file for row in self.attachments if row.file}
 		if files:
 			existing = set(frappe.get_all("File", filters={"name": ("in", files)}, pluck="name"))
 			if existing != files:
-				self.set("attachments", [row for row in self.attachments if row.file in existing])
+				gone = [row.name for row in self.attachments if row.file not in existing]
+				frappe.db.delete("Flow Session Attachment", {"name": ("in", gone)})
+				self.set("attachments", [row for row in self.attachments if row.name not in gone])
 
 	def _active_run(self) -> FlowRun:
 		name = frappe.db.get_value(
@@ -464,6 +617,28 @@ class FlowSession(Document):
 		if not name:
 			frappe.throw(_("This session has no paused run."), title=_("Nothing to Resume"))
 		return frappe.get_doc("Flow Run", name)
+
+
+def _turn_named(request_id: str | None, run_id: str | None) -> dict[str, str]:
+	return {key: value for key, value in (("request_id", request_id), ("run_id", run_id)) if value}
+
+
+def context_block(session: FlowSession, message: str) -> str:
+	"""The <context> block for a person's turn: what apps say beside each message, from the
+	`flow_turn_context` hook (functions of the session and the message, each giving a short text
+	or ""), else "". It ends the message, so the conversation before it stays cached."""
+	texts = []
+	for path in frappe.get_hooks("flow_turn_context"):
+		try:
+			text = frappe.get_attr(path)(session, message)
+		except Exception:
+			frappe.log_error(title=f"flow_turn_context: {path}")
+			continue
+		if text and (text := str(text).strip()):
+			texts.append(text)
+	if not texts:
+		return ""
+	return "\n<context>\n" + "\n".join(texts) + "\n</context>"
 
 
 def today_block(session: FlowSession) -> str:
@@ -569,6 +744,7 @@ def _delete_runs(sessions: list[str]) -> None:
 			"Flow Agent Memory", {"name": ["in", memories]}, "source_run", None, update_modified=False
 		)
 	frappe.db.delete("Flow Run", {"session": ["in", sessions]})
+	frappe.db.delete("Flow Private Ask", {"session": ["in", sessions]})
 
 
 def _claim_attachment_file(session: str, file: str) -> None:

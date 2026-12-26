@@ -81,6 +81,10 @@ def agents():
 
 # hooks.py
 flow_agents = ["myapp.ai.agents"]
+# optional: what the agent reads beside each message a person sends, such as what came to wait on them
+flow_turn_context = ["myapp.ai.what_waits"]  # what_waits(session, message) -> str, "" for nothing
+# optional: change a new session's flow server config, such as `engine`, `cwd` and `claude_code`
+flow_session_config = ["myapp.ai.session_config"]  # session_config(session, config), in place
 ```
 
 ### Act when a run ends

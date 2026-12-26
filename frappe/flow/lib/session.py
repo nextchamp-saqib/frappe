@@ -13,7 +13,9 @@ from typing import TYPE_CHECKING, Any, NoReturn
 import frappe
 from frappe import _
 from frappe.flow.daemon.client import DaemonClient, DaemonDown, DaemonError
+from frappe.flow.lib import private
 from frappe.flow.permissions import has_role_permission
+from frappe.utils import cint
 
 if TYPE_CHECKING:
 	from frappe.flow.doctype.flow_agent.flow_agent import FlowAgent
@@ -43,7 +45,7 @@ ABANDONED = "Run abandoned: the flow server stopped before it ended."
 GONE = "Run abandoned: the flow server no longer has this session."
 READ_ONLY = "This session's flow server copy is missing, so it is available as read-only history."
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost")
-PENDING_KEYS = ("id", "name", "args", "prompt")
+PENDING_KEYS = ("id", "name", "args", "prompt", "card")
 
 
 class FlowServerDown(frappe.ValidationError):
@@ -144,7 +146,26 @@ def flow_server() -> Generator[DaemonClient]:
 		throw_server_error(exc)
 
 
+class FlowServerDraining(frappe.ValidationError):
+	pass
+
+
+class FlowStateMoved(frappe.ValidationError):
+	"""The chat's turn is not the one the caller meant. The flow server did nothing: sync, look at the
+	turn again and decide anew."""
+
+	http_status_code = 409
+
+
 def throw_server_error(exc: DaemonError) -> NoReturn:
+	if exc.status == 409 and isinstance(exc.detail, dict) and exc.detail.get("error") == "state_moved":
+		frappe.throw(
+			_("The chat has moved on. Look at it again before you go on."),
+			exc=FlowStateMoved,
+			title=_("Chat Moved On"),
+		)
+	if exc.status == 503 and exc.detail == "daemon_draining":
+		raise FlowServerDraining(_("Starts after the update")) from exc
 	kind = FlowServerDown if isinstance(exc, DaemonDown) else frappe.ValidationError
 	frappe.throw(str(exc), exc=kind, title=_("Flow Server"))
 
@@ -158,6 +179,8 @@ class LogRecorder:
 		self.runs: dict[str, FlowRun] = {self.run.name: self.run} if self.run else {}
 		self.matched_runs: set[str] = set()
 		self.error: str | None = None
+		# characters to keep here of each text a tool was given or gave; 0: all. The log has it whole
+		self.tool_text_limit = cint(frappe.conf.flow_tool_text_limit)
 
 	def record(self, rows: list[dict]) -> None:
 		for row in rows:
@@ -166,16 +189,23 @@ class LogRecorder:
 				continue  # a sub-agent's rows are its own thread; only what it spent counts here
 			if kind == "run_started":
 				self.start_run(row["run_id"])
+				self.run.usage = _dump(_add_time(_load(self.run.usage) or {}, row, started=True))
 			elif kind == "user_message":
 				self.add_user_message(_extract_text(row["content"]), row["seq"])
 			elif kind == "assistant_message":
-				self.add_assistant_message(*_assistant_text_and_tool_calls(row["content"]), row["seq"])
+				text, calls = _assistant_text_and_tool_calls(row["content"])
+				for call in calls:
+					call["arguments"] = cut_texts(call["arguments"], self.tool_text_limit)
+				self.add_assistant_message(text, calls, row["seq"])
 			elif kind == "tool_result":
-				self.add_message("tool", row["content"], seq=row["seq"], tool_call_id=row["tool_call_id"])
+				content = cut_texts(row["content"], self.tool_text_limit)
+				self.add_message("tool", content, seq=row["seq"], tool_call_id=row["tool_call_id"])
 			elif kind == "rewind":
 				self.rewind(row["target_seq"])
 			elif kind == "usage" and self.run:
 				self.run.usage = _dump(_add_usage(_load(self.run.usage) or {}, row))
+			elif kind == "limits" and self.run:
+				self.run.usage = _dump(_add_limits(_load(self.run.usage) or {}, row))
 			elif kind == "approval_required" and self.run:
 				self.run.questions = _dump(
 					[{key: call.get(key) for key in PENDING_KEYS} for call in row["calls"]]
@@ -185,13 +215,15 @@ class LogRecorder:
 				self.error = row["message"]
 			elif kind == "run_ended" and self.run:
 				self.end_run(row["reason"])
+				self.run.usage = _dump(_add_time(_load(self.run.usage) or {}, row, started=False))
 		for run in self.runs.values():
 			run.save(ignore_permissions=True)
 		self.session.last_synced_seq = rows[-1]["seq"]
 
 	def start_run(self, run_id: str) -> None:
-		"""A resume continues the paused run; anything else takes the oldest open run, else a new row."""
-		run = self.run if self.run and self.run.status == "Paused" else self._find_or_create_run()
+		"""A resume continues the paused run; anything else takes the run tied to it, else the oldest open run,
+		else a new row."""
+		run = self.run if self.run and self.run.status == "Paused" else self._find_or_create_run(run_id)
 		run.daemon_run_id = run_id
 		run.status = "Running"
 		run.questions = None
@@ -201,11 +233,14 @@ class LogRecorder:
 		self.matched_runs.add(run.name)
 		self.error = None
 
-	def _find_or_create_run(self) -> FlowRun:
+	def _find_or_create_run(self, run_id: str) -> FlowRun:
 		filters: dict[str, Any] = {"session": self.session.name, "status": ("in", ("Running", "Paused"))}
 		if self.matched_runs:
 			filters["name"] = ("not in", list(self.matched_runs))
-		name = frappe.db.get_value("Flow Run", filters, "name", order_by="creation asc")
+		tied = {"session": self.session.name, "daemon_run_id": run_id}
+		name = frappe.db.get_value("Flow Run", tied) or frappe.db.get_value(
+			"Flow Run", filters, "name", order_by="creation asc"
+		)
 		if name in self.runs:
 			return self.runs[name]
 		if name:
@@ -238,6 +273,7 @@ class LogRecorder:
 
 	def rewind(self, target_seq: int) -> None:
 		"""Drop the transcript rows logged after the entry the conversation went back to."""
+		frappe.db.delete("Flow Session Message", {"parent": self.session.name, "seq": (">", target_seq)})
 		self.session.set("messages", [row for row in self.session.messages if row.seq <= target_seq])
 
 	def end_run(self, reason: str) -> None:
@@ -247,6 +283,7 @@ class LogRecorder:
 		if run.status != "Paused":
 			run.questions = None
 			run.approval_seq = 0
+			self.matched_runs.add(run.name)  # still open in the database, but no later turn's
 
 	def add_message(self, role: str, content: str | None, **fields: Any) -> None:
 		run = self.run.name if self.run else None
@@ -258,6 +295,7 @@ def fail_running(session_name: str, error: str) -> None:
 		"Flow Run", filters={"session": session_name, "status": "Running"}, pluck="name"
 	):
 		frappe.db.set_value("Flow Run", name, {"status": "Failed", "error": error})
+	private.run_over(session_name)
 
 
 def sync_with_retry(session: FlowSession) -> None:
@@ -314,6 +352,19 @@ def _assistant_text_and_tool_calls(content: list[dict]) -> tuple[str, list[dict]
 	return _extract_text(content), calls
 
 
+def cut_texts(value: Any, limit: int) -> Any:
+	"""`value` with every text in it cut to `limit` characters; 0: as it is."""
+	if not limit:
+		return value
+	if isinstance(value, str):
+		return value if len(value) <= limit else value[:limit] + "…"
+	if isinstance(value, list):
+		return [cut_texts(item, limit) for item in value]
+	if isinstance(value, dict):
+		return {key: cut_texts(item, limit) for key, item in value.items()}
+	return value
+
+
 def _to_openai_tool_calls(calls: list[dict]) -> list[dict]:
 	"""The transcript keeps the OpenAI tool-call shape the desk transcript renders."""
 	return [
@@ -329,6 +380,28 @@ def _to_openai_tool_calls(calls: list[dict]) -> list[dict]:
 def _add_usage(total: dict[str, Any], row: dict) -> dict[str, Any]:
 	for key in USAGE_KEYS:
 		total[key] = total.get(key, 0) + row.get(key, 0)
+	if model := row.get("model"):  # tokens by model, when the engine names it; the cost stays a total
+		spent = total.setdefault("by_model", {}).setdefault(model, {})
+		for key in USAGE_KEYS[:-1]:
+			spent[key] = spent.get(key, 0) + row.get(key, 0)
+	return total
+
+
+def _add_limits(total: dict[str, Any], row: dict) -> dict[str, Any]:
+	"""The provider's limits as last reported in this run, by window, with when (`limits_at`, unix seconds)."""
+	total["limits"] = {**total.get("limits", {}), **row["windows"]}
+	total["limits_at"] = row.get("ts")
+	return total
+
+
+def _add_time(total: dict[str, Any], row: dict, started: bool) -> dict[str, Any]:
+	"""`seconds` the run worked: from each start or resume to its end, so a wait on an answer is not counted."""
+	if not row.get("ts"):
+		return total
+	if started:
+		total["since"] = row["ts"]
+	elif since := total.pop("since", None):
+		total["seconds"] = round(total.get("seconds", 0) + row["ts"] - since, 3)
 	return total
 
 

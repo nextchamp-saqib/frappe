@@ -6,8 +6,9 @@ from unittest.mock import Mock, call, patch
 
 import frappe
 from frappe.flow.api import api
-from frappe.flow.daemon.client import DaemonClient
+from frappe.flow.daemon.client import DaemonClient, DaemonError
 from frappe.flow.lib import session as sessions
+from frappe.flow.lib.session import FlowStateMoved
 from frappe.flow.tests.test_fake_daemon import (
 	PENDING,
 	TITLE,
@@ -28,9 +29,7 @@ def ended(run):
 	"""What the tests point on_complete at; each test patches it."""
 
 
-class TestSync(IntegrationTestCase):
-	"""The log recorder: the flow server's log rows become Flow Runs and transcript rows."""
-
+class SyncTestCase(IntegrationTestCase):
 	def setUp(self):
 		self.model = frappe.get_doc(
 			{"doctype": "Flow Model", "title": "Sync Model", "model_id": "openai/gpt-4o-mini", "enabled": 1}
@@ -70,6 +69,10 @@ class TestSync(IntegrationTestCase):
 			session.sync()
 		session.reload()
 		return daemon
+
+
+class TestSync(SyncTestCase):
+	"""The log recorder: the flow server's log rows become Flow Runs and transcript rows."""
 
 	def messages(self, session=None):
 		return [(m.role, m.content, m.run) for m in (session or self.session).messages]
@@ -172,12 +175,101 @@ class TestSync(IntegrationTestCase):
 		)
 		self.assertEqual((second.status, third.daemon_run_id, third.status), ("Completed", "r3", "Completed"))
 
+	def test_a_sync_adds_rows_and_leaves_those_already_there(self):
+		self.placeholder()
+		daemon = self.sync(FakeDaemon(turn(1, "r1")))
+		first = [row.name for row in self.session.messages]
+		# not what a rewrite from the document in memory would store
+		frappe.db.set_value("Flow Session Message", first[0], "content", "as stored", update_modified=False)
+
+		stale = frappe.get_doc("Flow Session", self.session.name)
+		stale.messages[0].content = "as loaded"
+		self.placeholder(message="again")
+		daemon.rows += turn(9, "r2", message="again")
+		with patch.object(DaemonClient, "for_site", return_value=daemon):
+			stale.sync()
+			stale.sync()
+		self.session.reload()
+		self.assertEqual([row.name for row in self.session.messages][:4], first)
+		self.assertEqual(self.session.messages[0].content, "as stored")
+		self.assertEqual([row.idx for row in self.session.messages], list(range(1, 9)))
+
+		# one that loaded the chat before it changed sees what was added since
+		self.assertEqual([row.name for row in stale.messages], [row.name for row in self.session.messages])
+
+	def test_a_document_loaded_before_another_sync_reads_the_chat_again(self):
+		self.placeholder()
+		early = frappe.get_doc("Flow Session", self.session.name)
+		daemon = self.sync(FakeDaemon(turn(1, "r1")))
+		with patch.object(DaemonClient, "for_site", return_value=daemon):
+			early.sync()
+		self.assertEqual((early.last_synced_seq, len(early.messages)), (8, 4))
+
+	def test_a_sync_that_failed_midway_records_each_row_once_when_tried_again(self):
+		self.placeholder()
+		daemon = self.sync(FakeDaemon(turn(1, "r1")))
+		self.placeholder(message="again")
+		daemon.rows += turn(9, "r2", message="again")
+		frappe.db.savepoint("before_sync")
+		save = Mock(side_effect=[frappe.TimestampMismatchError, None])
+		undo = Mock(side_effect=lambda: rollback(save_point="before_sync"))
+		rollback = frappe.db.rollback
+		with (
+			patch.object(DaemonClient, "for_site", return_value=daemon),
+			patch("frappe.flow.doctype.flow_run.flow_run.FlowRun.save", save),
+			patch.object(frappe.local.db, "rollback", undo),
+		):
+			sessions.sync_with_retry(self.session)
+		undo.assert_called_once()
+		in_memory = [m.name for m in self.session.messages]
+		self.session.reload()
+		self.assertEqual([m.seq for m in self.session.messages], [2, 3, 5, 6, 10, 11, 13, 14])
+		self.assertEqual([m.name for m in self.session.messages], in_memory)
+
+	def test_a_sync_that_cannot_see_the_last_commit_is_refused(self):
+		daemon = FakeDaemon(turn(1, "r1"))
+		self.session.modified = "2026-01-01 00:00:00"
+		with (
+			patch.object(DaemonClient, "for_site", return_value=daemon),
+			patch.object(self.session, "reload"),  # an older snapshot gives the older document
+			self.assertRaises(frappe.TimestampMismatchError),
+		):
+			self.session.sync()
+
+	def test_a_site_may_keep_only_the_start_of_what_tools_took_and_gave(self):
+		run = self.placeholder()
+		long = "x" * 50
+		call = {
+			"type": "tool_call",
+			"id": "c1",
+			"name": "read_the_record",
+			"arguments": {"text": long, "rows": [1, long]},
+		}
+		rows = [
+			row(1, "run_started", run_id="r1"),
+			row(2, "user_message", content=long),
+			row(3, "assistant_message", content=[*text(long), call]),
+			row(4, "tool_result", tool_call_id="c1", name="read", content=long),
+			row(5, "run_ended", reason="done"),
+		]
+		with patch.dict(frappe.local.conf, {"flow_tool_text_limit": 10}):
+			self.sync(FakeDaemon(rows))
+		cut = "x" * 10 + "…"
+		self.assertEqual([m.content for m in self.session.messages], [long, long, cut])
+		arguments = {"text": cut, "rows": [1, cut]}
+		[kept] = json.loads(self.session.messages[1].tool_calls)
+		self.assertEqual(json.loads(kept["function"]["arguments"]), arguments)
+		run.reload()
+		self.assertEqual(
+			json.loads(run.tool_calls), [{"id": "c1", "name": "read_the_record", "arguments": arguments}]
+		)
+
 	def test_a_pause_keeps_the_batch_and_a_resume_continues_the_same_run(self):
 		run = self.placeholder(message="delete it")
 		daemon = self.sync(FakeDaemon(pause(1, "r1")))
 		run.reload()
 		self.assertEqual((run.status, run.daemon_run_id, run.approval_seq), ("Paused", "r1", 4))
-		self.assertEqual(json.loads(run.questions), [PENDING])
+		self.assertEqual(json.loads(run.questions), [{**PENDING, "card": None}])
 		daemon.rows += resumed(6, "r2")
 		self.sync(daemon)
 		run.reload()
@@ -205,11 +297,11 @@ class TestSync(IntegrationTestCase):
 			row(10, "run_started", run_id="r1-c1b", **child),
 			row(11, "tool_result", tool_call_id="c9", name="delete", content="Deleted 1 ToDo", **child),
 			row(12, "assistant_message", content=text("Gone."), **child),
-			row(13, "usage", input_tokens=3, output_tokens=1, **child),
+			row(13, "usage", input_tokens=3, output_tokens=1, model="claude-haiku-5-5", **child),
 			row(14, "run_ended", reason="done", **child),
 			row(15, "tool_result", tool_call_id="c1", name="subagent", content="Gone.\n\n[subagent_id: c1]"),
 			row(16, "assistant_message", content=text("Done.")),
-			row(17, "usage", input_tokens=20, output_tokens=2),
+			row(17, "usage", input_tokens=20, output_tokens=2, model="claude-opus-5-5"),
 			row(18, "run_ended", reason="done"),
 		]
 		self.sync(FakeDaemon(rows))
@@ -229,7 +321,49 @@ class TestSync(IntegrationTestCase):
 			],
 		)
 		self.assertEqual(json.loads(run.usage)["input_tokens"], 33)
+		self.assertEqual(
+			{model: spent["input_tokens"] for model, spent in json.loads(run.usage)["by_model"].items()},
+			{"claude-haiku-5-5": 3, "claude-opus-5-5": 20},
+		)
 		self.assertEqual(self.session.last_synced_seq, 18)
+
+	def test_a_run_keeps_the_limits_last_reported_for_each_window(self):
+		run = self.placeholder(message="hi")
+		week = {"used": 0.5, "resets_at": 1797922800, "status": "allowed"}
+		rows = [
+			row(1, "run_started", run_id="r1"),
+			row(2, "user_message", content="hi"),
+			{**row(3, "limits", windows={"seven_day": week, "five_hour": {"used": 0.9}}), "ts": 100.0},
+			{**row(4, "limits", windows={"seven_day": {**week, "used": 0.51}}), "ts": 200.0},
+			row(5, "assistant_message", content=text("ok")),
+			row(6, "run_ended", reason="done"),
+		]
+		self.sync(FakeDaemon(rows))
+		usage = json.loads(frappe.db.get_value("Flow Run", run.name, "usage"))
+		self.assertEqual(usage["limits"], {"seven_day": {**week, "used": 0.51}, "five_hour": {"used": 0.9}})
+		self.assertEqual(usage["limits_at"], 200.0)
+
+	def test_a_run_counts_the_time_it_worked_and_not_a_wait_on_an_answer(self):
+		run = self.placeholder(message="hi")
+		at = lambda one, ts: {**one, "ts": ts}  # noqa: E731
+		asks = row(
+			2, "approval_required", calls=[{"id": "c1", "name": "delete", "args": {}, "prompt": "Delete it?"}]
+		)
+		daemon = self.sync(
+			FakeDaemon(
+				[
+					at(row(1, "run_started", run_id="r1"), 100.0),
+					asks,
+					at(row(3, "run_ended", reason="paused"), 130.0),
+				]
+			)
+		)
+		daemon.rows += [
+			at(row(4, "run_started", run_id="r2"), 5000.0),
+			at(row(5, "run_ended", reason="done"), 5012.5),
+		]
+		self.sync(daemon)
+		self.assertEqual(json.loads(frappe.db.get_value("Flow Run", run.name, "usage"))["seconds"], 42.5)
 
 	def test_how_a_run_ends_decides_its_status(self):
 		cases = [
@@ -422,3 +556,164 @@ class TestSync(IntegrationTestCase):
 			self.session.chat("and that", on_complete="frappe.flow.tests.test_session_sync.other")
 		self.assertEqual(joined.name, run.name)
 		self.assertEqual(frappe.db.get_value("Flow Run", run.name, "on_complete"), ON_COMPLETE)
+
+
+class TestNamedRequests(SyncTestCase):
+	"""A message sent with a request id: asked about, sent again, and a stop that names its turn."""
+
+	def setUp(self):
+		super().setUp()
+		self.daemon = FakeDaemon()
+		self.enterContext(patch.object(DaemonClient, "for_site", return_value=self.daemon))
+
+	def runs(self):
+		return frappe.get_all("Flow Run", {"session": self.session.name}, pluck="name", order_by="creation")
+
+	def sent(self):
+		return [call[2] for call in self.daemon.calls if call[0] == "run"]
+
+	def test_the_same_request_twice_is_sent_once_and_gives_its_run(self):
+		first = self.session.chat("hi", request_id="q1")
+		again = self.session.chat("hi", request_id="q1")
+		self.assertEqual((again.name, again.status, again.input), (first.name, "Completed", "hi"))
+		self.assertEqual((len(self.sent()), self.runs()), (1, [first.name]))
+
+	def test_a_turn_whose_answer_was_lost_gets_its_run_and_what_the_caller_said_of_it(self):
+		self.daemon.run(self.session.name, "hi and its context", request_id="q1")
+		found = self.session.outcome("q1")
+		self.assertEqual((found["state"], [found["run"]]), ("recorded", self.runs()))
+		todo = frappe.get_doc({"doctype": "ToDo", "description": "probe"}).insert()
+		run = self.session.chat(
+			"hi", request_id="q1", reference_doctype="ToDo", reference_name=todo.name, on_complete=ON_COMPLETE
+		)
+		self.assertEqual(
+			(run.name, run.input, run.reference_name, run.on_complete), (found["run"], "hi", todo.name, None)
+		)
+		self.assertEqual(len(self.sent()), 1)
+
+	def test_an_unknown_request_has_no_run(self):
+		self.assertEqual(self.session.outcome("q1"), {"state": "unknown"})
+		self.assertEqual(self.runs(), [])
+
+	def test_a_turn_not_in_the_log_yet_gets_one_run(self):
+		waiting = {"state": "waiting", "status": "started", "run_id": "r1"}
+		self.daemon.running = True
+		with patch.object(self.daemon, "outcome", return_value=waiting):
+			found = self.session.outcome("q1")
+			self.assertEqual(self.session.chat("hi", request_id="q1").name, found["run"])
+		self.daemon.rows += turn(1, "r1")
+		self.daemon.running = False
+		self.session.sync()
+		self.assertEqual((self.sent(), self.runs()), ([], [found["run"]]))
+		self.assertEqual(frappe.db.get_value("Flow Run", found["run"], "status"), "Completed")
+
+	def test_the_end_of_the_turn_before_never_lands_on_the_new_run(self):
+		old = self.placeholder(message="old")
+		self.daemon.rows += turn(1, "r0", message="old")[:2]
+		self.daemon.running = True
+		self.session.sync()
+
+		def ends_first(own):
+			def run(sid, message, **kwargs):
+				self.daemon.rows += [row(3, "run_ended", reason="aborted"), *own]
+				return {"status": "started", "run_id": "r1"}
+
+			return patch.object(self.daemon, "run", run)
+
+		def check(new, status):
+			new.reload()
+			self.assertEqual((new.input, new.status, new.daemon_run_id), ("new", status, "r1"))
+			self.assertEqual(
+				frappe.db.get_value("Flow Run", old.name, ["status", "input", "daemon_run_id"]),
+				("Failed", "old", "r0"),
+			)
+			self.assertEqual(self.runs(), [old.name, new.name])
+
+		cases = {
+			"its rows come later": ([], "Running"),
+			"it has begun": (turn(4, "r1", message="new")[:2], "Running"),
+			"it has ended too": (turn(4, "r1", message="new"), "Completed"),
+		}
+		for case, (own, status) in cases.items():
+			frappe.db.savepoint("before_case")
+			with self.subTest(case), ends_first(own):
+				new = self.session.chat("new", on_complete=ON_COMPLETE)
+				check(new, status)
+				self.assertEqual(new.on_complete, ON_COMPLETE)
+			frappe.db.rollback(save_point="before_case")
+			self.daemon.rows = self.daemon.rows[:2]
+
+	def test_a_message_that_was_taken_never_fails_when_the_sync_after_it_does(self):
+		self.placeholder(message="old")
+		self.daemon.rows += turn(1, "r0", message="old")[:2]
+		self.daemon.running = True
+
+		def taken(sid, message, **kwargs):
+			self.daemon.broken = self.session.name
+			return {"status": "started", "run_id": "r1"}
+
+		with patch.object(self.daemon, "run", taken):
+			new = self.session.chat("new")
+		self.daemon.broken = None
+		self.daemon.running = False
+		self.daemon.rows += [row(3, "run_ended", reason="aborted"), *turn(4, "r1", message="new")]
+		self.session.sync()
+		new.reload()
+		self.assertEqual(
+			(new.input, new.status, new.output, len(self.runs())), ("new", "Completed", "done", 2)
+		)
+
+	def test_a_chat_the_flow_server_lost_knows_no_request(self):
+		self.daemon.missing = True
+		with patch.object(self.daemon, "outcome", side_effect=DaemonError(404, "session not found")):
+			self.assertEqual(self.session.outcome("q1"), {"state": "unknown"})
+
+	def test_a_request_that_joined_a_turn_gives_that_turns_run(self):
+		self.daemon.answer = lambda *args: turn(*args)[:2]
+		run = self.session.chat("hi", request_id="q1")
+		self.daemon.running = True
+		joined = self.session.chat("and this", request_id="q2", expect="join")
+		again = self.session.chat("and this", request_id="q2", expect="join")
+		self.assertEqual((joined.name, again.name), (run.name, run.name))
+		self.assertEqual((self.sent()[1:], self.runs()), (["and this"], [run.name]))
+		self.assertEqual(self.session.outcome("q2")["state"], "waiting")
+
+	def test_an_answer_that_changes_the_runs_id_keeps_the_requests_run(self):
+		self.daemon.answer = pause
+		run = self.session.chat("delete it", request_id="q1")
+		self.session.resume({"c9": "approve"})
+		self.assertEqual(frappe.db.get_value("Flow Run", run.name, "daemon_run_id"), "r2")
+		found = self.session.outcome("q1")
+		self.assertEqual((found["run_id"], found["run"]), ("r2", run.name))
+		self.assertEqual(self.runs(), [run.name])
+
+	def test_a_message_or_stop_for_a_turn_that_ended_is_refused(self):
+		self.session.chat("hi", request_id="q1")
+		with self.assertRaises(FlowStateMoved):
+			self.session.chat("and this", request_id="q2", expect="join")
+		self.session.chat("next", request_id="q3")
+		self.daemon.running = True
+		for stop in (self.session.abort, self.session.cancel_pending):
+			with self.subTest(stop=stop.__name__), self.assertRaises(FlowStateMoved):
+				stop("q1")
+			with self.subTest(stop=stop.__name__, by="run"), self.assertRaises(FlowStateMoved):
+				stop(run_id="r1")
+		self.assertEqual(self.session.abort("q3"), "aborting")
+		self.assertEqual(self.session.abort(run_id="r2"), "aborting")
+		self.assertEqual(len(self.runs()), 2)
+
+	def test_an_unnamed_message_sends_nothing_new_to_the_flow_server(self):
+		self.session.chat("hi")
+		self.assertEqual(self.daemon.named, {})
+		self.assertFalse([call for call in self.daemon.calls if call[0] == "outcome"])
+
+	def test_a_sync_with_nothing_new_leaves_the_chat_as_it_is(self):
+		self.session.chat("hi")
+		self.session.sync()
+		saved = frappe.db.get_value("Flow Session", self.session.name, "modified")
+		with patch.object(type(self.session), "save") as save:
+			self.session.sync()
+		save.assert_not_called()
+		self.assertEqual(frappe.db.get_value("Flow Session", self.session.name, "modified"), saved)
+		self.session.chat("again")
+		self.assertGreater(frappe.db.get_value("Flow Session", self.session.name, "modified"), saved)

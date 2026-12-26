@@ -354,7 +354,7 @@ class TestFire(IntegrationTestCase):
 		for name, seen in runs.items():
 			session = frappe.get_doc("Flow Session", frappe.db.get_value("Flow Run", name, "session"))
 			frappe.db.set_value("Flow Run", name, "status", "Completed")
-			added = LogRecorder(session)._find_or_create_run()
+			added = LogRecorder(session)._find_or_create_run("r1")
 			self.assertEqual(frappe.has_permission("Flow Run", "read", added, user=viewer), seen)
 
 		for trigger in triggers:
