@@ -83,6 +83,8 @@ class Agent:
 	signed in) or "Guests" (anyone, with tools run as Guest). The last two use the guest API, where
 	tools run without asking for approval. `public` is deprecated: use `chat_access="Guests"`.
 	`session_retention_days` deletes each chat with the agent once it is idle that long.
+	`suggest_replies=False` offers no next messages after its replies, as for an agent whose tap
+	would say yes to what it asked.
 	The doc is named and titled `<app>/<name>`, after the app whose code builds the Agent.
 	"""
 
@@ -102,6 +104,7 @@ class Agent:
 		public: bool = False,
 		chat_access: str | None = None,
 		session_retention_days: int = 0,
+		suggest_replies: bool = True,
 	):
 		if knowledge and not isinstance(knowledge, list):
 			knowledge = [knowledge]
@@ -127,6 +130,7 @@ class Agent:
 		self.auto_approve = auto_approve
 		self.chat_access = chat_access or "Flow Users"
 		self.session_retention_days = session_retention_days
+		self.suggest_replies = suggest_replies
 
 	def sync(self) -> None:
 		"""Write this definition to the site. The model is set only when the doc is created,
@@ -151,6 +155,7 @@ class Agent:
 		doc.max_iterations = self.max_iterations
 		doc.chat_access = self.chat_access
 		doc.session_retention_days = self.session_retention_days
+		doc.suggest_replies = int(self.suggest_replies)
 		doc.is_system_generated = 1
 		doc.set("tools", [{"tool": _ensure_tool(tool)} for tool in self.tools])
 		doc.set("knowledge_bases", [{"knowledge_base": kb.name} for kb in self.knowledge])

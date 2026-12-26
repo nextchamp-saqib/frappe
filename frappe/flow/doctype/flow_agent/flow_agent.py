@@ -23,6 +23,7 @@ from frappe.utils.jinja import get_jenv, safe_render_flags
 if TYPE_CHECKING:
 	from frappe.flow.doctype.flow_run.flow_run import FlowRun
 	from frappe.flow.doctype.flow_session.flow_session import FlowSession
+	from frappe.flow.doctype.flow_tool.flow_tool import FlowTool
 	from frappe.flow.lib.tool import Tool
 
 DEFAULT_MAX_ITERATIONS = 100
@@ -70,6 +71,7 @@ class FlowAgent(Document):
 		session_retention_days: DF.Int
 		skills: DF.TableMultiSelect[FlowAgentSkill]
 		sub_agents: DF.TableMultiSelect[FlowAgentSubAgent]
+		suggest_replies: DF.Check
 		title: DF.Data
 		token_budget: DF.Int
 		tools: DF.TableMultiSelect[FlowAgentTool]
@@ -136,6 +138,7 @@ class FlowAgent(Document):
 				"max_iterations",
 				"chat_access",
 				"session_retention_days",
+				"suggest_replies",
 				"tools",
 				# the site may add skills and knowledge to the assistant
 				*(() if self.name == ASSISTANT_AGENT_NAME else ("knowledge_bases", "skills")),
@@ -243,7 +246,7 @@ class FlowAgent(Document):
 		daemon_builtins = {builtin_name(slug) for slug in SERVER_TOOL_SLUGS}
 		scripts_off = not is_safe_exec_enabled()
 		resolved: list[Tool] = []
-		for tool_doc in self._enabled_tool_docs():
+		for tool_doc in self.enabled_tool_docs():
 			if tool_doc.name in daemon_builtins or tool_doc.type == "Server":
 				continue
 			if scripts_off and (tool_doc.type == "Script" or tool_doc.name == builtin_name(EXECUTE_SLUG)):
@@ -264,14 +267,14 @@ class FlowAgent(Document):
 				resolved.append(tool_doc.to_tool())
 		return resolved
 
-	def server_tools(self) -> list[str]:
-		"""Enabled daemon tools selected for this agent, by the names the daemon knows them by."""
+	def server_tools(self, docs: list[FlowTool] | None = None) -> list[str]:
+		"""Enabled daemon tools selected for this agent, by the names the daemon knows them by. `docs`: its
+		`enabled_tool_docs`, when they are read already."""
 		from frappe.flow.tools.builtins import SERVER_TOOL_SLUGS, builtin_name, tool_call_name
 
 		daemon_builtins = {builtin_name(slug) for slug in SERVER_TOOL_SLUGS}
-		return [
-			tool_call_name(tool.name) for tool in self._enabled_tool_docs() if tool.name in daemon_builtins
-		]
+		docs = self.enabled_tool_docs() if docs is None else docs
+		return [tool_call_name(tool.name) for tool in docs if tool.name in daemon_builtins]
 
 	def subagent_configs(self, session: str | None, user_context: dict[str, Any]) -> list[dict[str, Any]]:
 		"""The enabled sub-agents as flow server `subagents` entries: each on its own model, prompt
@@ -320,7 +323,8 @@ class FlowAgent(Document):
 		from frappe.flow.daemon import lifecycle
 		from frappe.flow.tools.builtins import BUILTIN_TOOLS, SOURCE_TOOL_SLUGS
 
-		server_tools = self.server_tools()
+		docs = self.enabled_tool_docs()
+		server_tools = self.server_tools(docs)
 		client_config = self.client_tool_config(session)
 		# the flow server runs its own tools, so it is told which of them ask first
 		asking = {tool.name for tool in BUILTIN_TOOLS if tool.requires_confirmation is True}
@@ -331,7 +335,7 @@ class FlowAgent(Document):
 			+ self.skill_index()
 			+ lifecycle.app_source_prompt([name for name in server_tools if name in SOURCE_TOOL_SLUGS]),
 			"tools": server_tools,
-			"extension_tools": self.extension_tools(),
+			"extension_tools": self.extension_tools(docs),
 			**client_config,
 		}
 
@@ -357,23 +361,27 @@ class FlowAgent(Document):
 		text = (self.additional_instructions or "").strip()
 		return f"\n\n{text}" if text else ""
 
-	def extension_tools(self) -> list[str]:
+	def extension_tools(self, docs: list[FlowTool] | None = None) -> list[str]:
 		"""Enabled flow server extension tools selected for this agent."""
-		return [tool.name for tool in self._enabled_tool_docs() if tool.type == "Server"]
+		docs = self.enabled_tool_docs() if docs is None else docs
+		return [tool.name for tool in docs if tool.type == "Server"]
 
 	def has_tool(self, name: str) -> bool:
 		"""Whether the Flow Tool `name` is among this agent's enabled tools."""
-		return any(tool_doc.name == name for tool_doc in self._enabled_tool_docs())
+		return any(row.tool == name for row in self.tools) and bool(
+			frappe.db.get_value("Flow Tool", name, "enabled")
+		)
 
-	def _enabled_tool_docs(self):
-		for row in self.tools:
-			try:
-				tool_doc = frappe.get_doc("Flow Tool", row.tool)
-			except frappe.DoesNotExistError:
-				frappe.log_error(title=f"Flow Agent {self.name!r}: tool {row.tool!r} not found, skipping")
-				continue
-			if tool_doc.enabled:
-				yield tool_doc
+	def enabled_tool_docs(self) -> list[FlowTool]:
+		"""Its enabled tools, in the order it lists them, read with one query."""
+		names = [row.tool for row in self.tools]
+		found = (
+			{doc.name: doc for doc in frappe.get_docs("Flow Tool", {"name": ("in", names)})} if names else {}
+		)
+		for name in names:
+			if name not in found:
+				frappe.log_error(title=f"Flow Agent {self.name!r}: tool {name!r} not found, skipping")
+		return [found[name] for name in names if name in found and found[name].enabled]
 
 	def skill_index(self) -> str:
 		"""The `<available_skills>` block for this agent's visible skills, "" when there are none.

@@ -16,6 +16,7 @@
   "max_iterations",
   "token_budget",
   "session_retention_days",
+  "suggest_replies",
   "section_break_instructions",
   "instructions",
   "additional_instructions",
@@ -108,6 +109,14 @@
    "fieldtype": "Int",
    "label": "Session Retention Days",
    "non_negative": 1,
+   "read_only_depends_on": "eval:doc.is_system_generated"
+  },
+  {
+   "default": "1",
+   "description": "After each reply, offer the person a few next messages to tap.",
+   "fieldname": "suggest_replies",
+   "fieldtype": "Check",
+   "label": "Suggest Replies",
    "read_only_depends_on": "eval:doc.is_system_generated"
   },
   {

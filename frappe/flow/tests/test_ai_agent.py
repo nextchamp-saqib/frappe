@@ -187,6 +187,12 @@ class TestAgent(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Flow Tool", "frappe/count_todos", "requires_confirmation"), 0)
 		self.assertTrue(frappe.db.get_value("Flow Tool", "frappe/read_records", "is_system_generated"))
 
+	def test_an_agent_in_code_may_offer_no_suggested_replies(self):
+		self.synced()
+		self.assertEqual(frappe.db.get_value("Flow Agent", "frappe/Todo Helper", "suggest_replies"), 1)
+		self.synced(suggest_replies=False)
+		self.assertEqual(frappe.db.get_value("Flow Agent", "frappe/Todo Helper", "suggest_replies"), 0)
+
 	def test_sync_reapplies_the_definition_from_code(self):
 		self.synced(max_iterations=7)
 		other = frappe.get_doc(
