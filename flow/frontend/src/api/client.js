@@ -24,6 +24,7 @@ export class FrappeClient {
 		this.transport = transport;
 		this.configs = new Map(); // session → the config the store last saw
 		this.fileIds = new Map(); // file name → the File it was staged as, for this page
+		this.storedIds = new Map(); // such a File → what the flow server keeps of it
 		this.boot = boot ?? null; // the page's own boot answers the first models() call
 		this.setModels(boot?.models ?? []);
 	}
@@ -36,7 +37,13 @@ export class FrappeClient {
 
 	present(event, sid = event.session_id) {
 		return presentEvent(event, {
-			fileId: (name, fallback) => this.fileIds.get(name) ?? fallback ?? `file:${name}`,
+			fileId: (name, stored) => {
+				const file = this.fileIds.get(name);
+				if (!file || !stored) return file ?? stored ?? `file:${name}`;
+				// an older message's file of the same name is another one
+				if (!this.storedIds.has(file)) this.storedIds.set(file, stored);
+				return this.storedIds.get(file) === stored ? file : stored;
+			},
 			modelName: (id) => {
 				const selected = this.configs.get(sid)?.model;
 				const model = this.modelRows.find((row) => row.name === selected);
@@ -146,6 +153,15 @@ export class FrappeClient {
 			entries,
 			preview: (data.preview ?? []).map((row) => this.present(row, sid)),
 		};
+	}
+
+	// the last `limit` runs of the chat, or those before the row `before`, back to the run of the row `reach`
+	async entriesPage(sid, limit, before = null, reach = null) {
+		const args = { session: sid, limit, ...(before ? { before } : {}), ...(reach ? { reach } : {}) };
+		const data = await this.transport.call("frappe.flow.api.entries", args);
+		const entries = (data.entries ?? []).map((row) => this.present(row, sid));
+		this.hooks.onRows?.(sid, entries, { replace: !before, prepend: Boolean(before) });
+		return { ...data, entries, preview: (data.preview ?? []).map((row) => this.present(row, sid)) };
 	}
 
 	stream(sid, since = 0) {
@@ -310,6 +326,10 @@ export class FrappeClient {
 		}
 	}
 
+	attachmentBlob(sid, id) {
+		return this.transport.sentImage(sid, this.storedIds.get(id) ?? id);
+	}
+
 	cleanupAttachments(sid, ids) {
 		return this.transport.call("frappe.flow.api.cleanup_attachments", {
 			session: sid,
@@ -331,6 +351,19 @@ export class FrappeClient {
 	// a request_secret card's password box: the value goes to the field it names, never to the flow server
 	saveSecret(sid, callId, password) {
 		return this.transport.call("frappe.flow.api.save_secret", { session: sid, call_id: callId, password });
+	}
+
+	// cards for what only the user has: their values go to the command that waits, never to the chat
+	privateAsks(sid) {
+		return this.transport.call("frappe.flow.api.private_asks", { session: sid });
+	}
+
+	givePrivate(ask, secrets) {
+		return this.transport.call("frappe.flow.api.give_private", { ask, secrets });
+	}
+
+	declinePrivate(ask) {
+		return this.transport.call("frappe.flow.api.decline_private", { ask });
 	}
 
 	// --- feedback --------------------------------------------------------------

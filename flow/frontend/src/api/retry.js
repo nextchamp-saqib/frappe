@@ -1,6 +1,11 @@
 // a restart of the bench's servers is over well within this
 export const RESTART = 10_000;
 
+// No answer, or the proxy's answer for a web server that is not there, as while it restarts.
+export function unreachable(error) {
+	return !error?.status || [502, 503, 504].includes(error.status);
+}
+
 const FIRST_WAIT = 500;
 const LONGEST_WAIT = 4000;
 

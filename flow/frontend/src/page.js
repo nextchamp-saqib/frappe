@@ -67,12 +67,12 @@ export function createPage(
 		state.generalAccess[payload.name] = payload.general_access;
 	}
 
-	function onRows(sid, rows, { replace }) {
+	function onRows(sid, rows, { replace, prepend = false }) {
 		// a sub-agent's rows belong to its own thread, not to a run
 		const slim = rows
 			.filter((row) => typeof row.seq === "number" && !row.subagent_id)
 			.map(({ type, seq, run_id, reason }) => ({ type, seq, run_id, reason }));
-		state.log[sid] = replace ? slim : [...(state.log[sid] ?? []), ...slim];
+		state.log[sid] = replace ? slim : prepend ? [...slim, ...(state.log[sid] ?? [])] : [...(state.log[sid] ?? []), ...slim];
 		// a chat opened as its run ended: the stream starts past that run_ended, so sync here
 		if (
 			replace &&

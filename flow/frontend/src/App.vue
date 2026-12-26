@@ -6,12 +6,19 @@
 		:data-flow-embedded="embedded ? '' : null"
 		@flow-open="openAsked($event.detail.session)"
 	>
-		<FlowPage v-if="boot" :boot="boot" />
+		<FlowPage v-if="boot" :boot="boot">
+			<template #note><slot name="note" /></template>
+			<template v-if="$slots.toolbar" #toolbar><slot name="toolbar" /></template>
+			<template v-if="$slots.thread" #thread><slot name="thread" /></template>
+		</FlowPage>
 		<div
 			v-else
 			class="flex h-full items-center justify-center bg-surface-base px-6 text-center"
 		>
-			<div v-if="error" class="max-w-md">
+			<p v-if="waiting" class="text-base text-ink-gray-6" role="status">
+				{{ __("Not connected right now. Trying again.") }}
+			</p>
+			<div v-else-if="error" class="max-w-md">
 				<div class="text-xl-medium text-ink-gray-9">{{ __("Flow could not start") }}</div>
 				<div class="mt-2 text-base text-ink-gray-6">{{ error }}</div>
 				<!-- in a panel or on an app's page, the app is already the page around it -->
@@ -26,17 +33,18 @@
 					>{{ __("Open the Desk") }}</a
 				>
 			</div>
-			<LoadingIndicator v-else class="h-5 w-5 text-ink-gray-5" />
+			<slot v-else name="opening"><LoadingIndicator class="h-5 w-5 text-ink-gray-5" /></slot>
 		</div>
 	</div>
 </template>
 
 <script setup>
-import { onMounted, provide, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { Button, LoadingIndicator } from "frappe-ui";
 import { __ } from "@flow/ui-core/translate.js";
 
+import { unreachable } from "./api/retry.js";
 import { loadBoot } from "./boot.js";
 import FlowPage from "./chat/FlowPage.vue";
 import { hostMode } from "./panel.js";
@@ -82,12 +90,25 @@ const boot = ref(null);
 const reload = () => window.location.reload();
 const error = ref("");
 
-onMounted(async () => {
-	if (props.embedded) window.dispatchEvent(new CustomEvent("flow-embedded"));
+// on an app's page the chat comes back by itself once the server does
+const waiting = ref(false);
+const TRY_AGAIN = 3000;
+let left = false;
+onBeforeUnmount(() => (left = true));
+
+async function start() {
 	try {
 		boot.value = await loadBoot(props.boot);
+		waiting.value = false;
 	} catch (err) {
-		error.value = err?.message ?? __("Could not load the page.");
+		waiting.value = props.embedded && unreachable(err);
+		if (waiting.value) setTimeout(() => left || start(), TRY_AGAIN);
+		else error.value = err?.message ?? __("Could not load the page.");
 	}
+}
+
+onMounted(() => {
+	if (props.embedded) window.dispatchEvent(new CustomEvent("flow-embedded"));
+	start();
 });
 </script>

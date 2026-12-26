@@ -270,6 +270,12 @@ test("a steered image's bubble goes when its daemon attachment arrives", async (
 	});
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(store.state.conversation.steering.length, 0);
+	// its picture is asked for by the flow server's id, and an older one of the same name keeps its own
+	transport.sentImage = (sid, id) => `${sid}/${id}`;
+	assert.equal(await client.attachmentBlob("S1", "FILE-shot.png"), "S1/daemon-id");
+	const older = { type: "attachment", id: "older-id", name: "shot.png", kind: "image" };
+	assert.equal(client.present({ type: "user_message", content: [older] }, "S1").content[0].id, "older-id");
+	assert.equal(await client.attachmentBlob("S1", "older-id"), "S1/older-id");
 });
 
 test("each call reaches its frappe.flow.api endpoint and answers with the server's reply", async () => {

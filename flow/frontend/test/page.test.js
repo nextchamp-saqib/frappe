@@ -1251,7 +1251,7 @@ test("an app's page that cannot start the chat offers a reload and no close", as
 	const App = await loadComponent("App.vue");
 	const saved = { ...transport.answers };
 	transport.answers["frappe.flow.api.boot"] = () => {
-		throw new Error("down");
+		throw Object.assign(new Error("down"), { status: 500 });
 	};
 	t.after(() => Object.assign(transport.answers, saved));
 	const labels = async (props) => {
@@ -1264,6 +1264,25 @@ test("an app's page that cannot start the chat offers a reload and no close", as
 	};
 	assert.deepEqual(await labels({ embedded: true }), ["Reload"]);
 	assert.deepEqual(await labels({ panel: "app" }), ["Reload", "Close"]);
+});
+
+test("an app's page waits for a web server that restarts, and then starts the chat", async (t) => {
+	const App = await loadComponent("App.vue");
+	const saved = { ...transport.answers };
+	t.after(() => Object.assign(transport.answers, saved));
+	let asked = 0;
+	transport.answers["frappe.flow.api.boot"] = () => {
+		asked++;
+		throw Object.assign(new Error("Bad Gateway"), { status: 502 });
+	};
+	const el = document.createElement("div");
+	const app = createApp(App, { embedded: true });
+	app.mount(el);
+	t.after(() => app.unmount());
+	await until(() => el.textContent.includes("Trying again"));
+	assert.equal(el.querySelectorAll("button").length, 0);
+	await new Promise((resolve) => setTimeout(resolve, 3200));
+	assert.equal(asked, 2);
 });
 
 test("on an app's page the chat draws no header: the app's header gets its title and its actions from the island, at mount and as they change", async (t) => {

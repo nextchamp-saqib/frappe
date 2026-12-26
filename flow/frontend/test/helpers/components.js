@@ -31,6 +31,7 @@ const real = new Set([
 	"TitleField.vue",
 	"ShareChat.vue",
 	"MessageList.vue",
+	"ThreadRows.vue",
 	"LoadingState.vue",
 	"Composer.vue",
 	"ModelButton.vue",

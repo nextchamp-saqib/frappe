@@ -24,7 +24,7 @@
 			:class="embedded ? 'relative' : inPanel ? '' : 'md:m-1 md:rounded-5 md:shadow-sm'"
 		>
 			<!-- the chats, under the app's header, whose All chats opens them -->
-			<div v-if="embedded" class="absolute right-2 top-0">
+			<div v-if="embedded && !single" class="absolute right-2 top-0">
 				<ChatHistory ref="history" :clock="false" />
 			</div>
 			<RecordPage v-if="pageKind" :kind="pageKind" />
@@ -55,14 +55,18 @@
 						<Button variant="ghost" icon="lucide-x" :title="__('Close')" @click="closePanel" />
 					</template>
 				</ChatHeader>
+				<!-- a page that lays out its own thread (from `@flow/ui-core/thread.js`) fills this slot; the store, the box and the rest stay -->
+				<slot name="thread">
 				<MessageList
 					:suggestions="!readOnly"
-					:center-composer="!inPanel && !readOnly && !needsSetup"
+					:things="things?.list.value"
+					:center-composer="!inPanel && !single && !readOnly && !needsSetup"
 				>
 					<template #empty="{ mark }">
 						<SetupPanel v-if="needsSetup" @open="openSettings">
 							<template #mark><BrandMark line :size="28" /></template>
 						</SetupPanel>
+						<span v-else-if="single" />
 						<!-- the mark over a quiet heading, the mark a step smaller in a narrow frame -->
 						<template v-else>
 							<BrandMark
@@ -88,19 +92,35 @@
 						</button>
 					</template>
 				</MessageList>
+				</slot>
 				<Composer
 					v-if="!readOnly && !needsSetup"
 					ref="composer"
-					:commands="COMMANDS"
+					:commands="single ? [] : COMMANDS"
 					:mentions="false"
 					:images-only="false"
 					:placeholder="placeholder"
-					:modes="MODES"
+					:modes="single ? [] : MODES"
 					:plus-lists="plusLists"
+					:keep-as="unsent"
 					new-chat-mode-right
 				>
+					<template #note>
+						<slot name="note" />
+						<!-- a page with things of its own draws these among them -->
+						<PrivateAsks v-if="!things" :socket="socket" />
+						<p v-if="single && transport.server.down" class="m-0 mb-2 px-3 text-sm text-ink-gray-5" role="status">
+							{{ __("Not connected right now. Trying again.") }}
+						</p>
+						<div v-else-if="store.state.unopened" class="mb-2 flex items-center gap-1 px-3 text-sm text-ink-gray-6" role="status">
+							{{ __("This conversation could not be opened.") }}
+							<Button variant="ghost" :label="__('Try again')" @click="reopen" />
+						</div>
+					</template>
+					<!-- a single chat has no model button of Flow's: the page may put its own by the send button -->
+					<template v-if="single" #toolbar><slot name="toolbar"><span /></slot></template>
 					<template #below="{ starting }">
-						<p v-if="starting && !inPanel" class="mt-2 px-3 text-center text-sm text-ink-gray-5">
+						<p v-if="starting && !inPanel && !single" class="mt-2 px-3 text-center text-sm text-ink-gray-5">
 							{{ __("Flow is in beta and can make mistakes") }}
 						</p>
 					</template>
@@ -115,7 +135,7 @@
 					</template>
 					<!-- a new chat's agent and skills, as buttons beside the + -->
 					<template #tools="{ starting, tall, insert }">
-						<ChatPickers v-if="starting" :insert="insert" :tall="tall" />
+						<ChatPickers v-if="starting && !single" :insert="insert" :tall="tall" />
 					</template>
 					<!-- a started chat's + menu: skills (it keeps its agent) -->
 					<template #plus-list="{ id, beside, close, insert }">
@@ -139,7 +159,7 @@
 			</main>
 			<WorkspacePanel v-if="!pageKind" :beside-navbar="panelHost">
 				<template #empty>
-					<p class="text-sm text-ink-gray-4">{{ __("A sub-agent's thread opens here.") }}</p>
+					<p class="text-sm text-ink-gray-4">{{ __("A subagent's thread opens here.") }}</p>
 				</template>
 			</WorkspacePanel>
 		</div>
@@ -192,6 +212,7 @@ import { defaultModelProblem, FLOW_SETTINGS_HOST, getSpecs } from "@framework/ui
 import AgentPalette from "./AgentPalette.vue";
 import ChatPickers from "./ChatPickers.vue";
 import FeedbackBar from "./FeedbackBar.vue";
+import PrivateAsks from "./PrivateAsks.vue";
 import ShareChat from "./ShareChat.vue";
 import SkillPicker from "./SkillPicker.vue";
 import { useAgent } from "./agent.js";
@@ -220,6 +241,9 @@ const MODES = [
 const props = defineProps({ boot: { type: Object, required: true } });
 const mode = useHostMode();
 const { embedded, inPanel, ownsWindow, panelHost } = mode;
+// an app's page with one conversation for good, and things of its own in it; see FlowChat.vue
+const single = inject("flowSingle", false);
+const things = inject("flowThings", null);
 // what the page and the store save, per user
 const storageKey = `flow.page.${props.boot.user?.name ?? "user"}`;
 
@@ -247,7 +271,19 @@ const store = createFlowStore(client, {
 	requireCwd: false,
 	storageKey,
 	presentTool,
-	turnActions: FeedbackBar,
+	turnActions: single ? null : FeedbackBar,
+	...(single ? { single, skillsEnabled: false, rewind: false, steers: true, promptRail: false } : {}),
+	...(things?.queue ? { queue: things.queue, queued: things.queued, takenBack: things.takenBack, steers: false } : {}),
+	thingView: things?.view,
+	openSource: things?.openSource,
+	sourceLine: things?.sourceLine,
+	sourceOpens: things?.sourceOpens,
+	reading: things?.reading,
+	drawsThing: things?.drawsThing,
+	sourceHidden: things?.sourceHidden,
+	timeZone: things?.timeZone,
+	page: things?.page || null,
+	quoteLabel: single ? __("Reply") : null,
 	listedModel: true, // list_sessions names each chat's model in force
 	onlyListedModels: true, // boot lists the models this user may use
 });
@@ -352,6 +388,7 @@ const APP_MENU = [{ label: __("Go to Desk"), icon: "lucide-external-link", onCli
 provide("appMenu", APP_MENU);
 // the composer asks in the name of the agent that answers
 const placeholder = computed(() => {
+	if (things?.placeholder.value) return things.placeholder.value;
 	const name = store.state.session?.agent ?? page.state.agent;
 	const title = page.state.boot.agents.find((agent) => agent.name === name)?.title ?? "Flow";
 	return __("Ask {0}…", [title]);
@@ -382,7 +419,8 @@ const readOnlyNote = computed(() => {
 });
 // no model or no agent: the empty state says so, and there is no composer yet
 const needsSetup = computed(
-	() => !page.state.boot.models?.length || !page.state.boot.agents?.length
+	// one conversation already has its agent, which may need no model of the site's
+	() => !single && (!page.state.boot.models?.length || !page.state.boot.agents?.length)
 );
 // a new chat waiting for the default model, for an admin: why, and a link to choose another. A
 // started chat keeps its model whatever the default, so the composer's own line serves it
@@ -453,6 +491,8 @@ const chat = ref(null);
 const root = ref(null);
 provideComposerHeight(composer);
 provideFileDrop(chat, composer, root);
+// the box, for a page's own thread to put files in (`addFiles`, `canAttach`)
+provide("flowComposer", composer);
 
 watch(
 	() => store.state.toast,
@@ -466,11 +506,13 @@ watch(
 // the route names the open conversation, so links and reloads keep it
 const route = useRoute();
 const router = useRouter();
+// what was typed and not sent outlives a reload where the page keeps one conversation
+const unsent = single ? `${storageKey}.unsent.${mode.askedSession ?? route.params.session}` : null;
 // a setup form's record in the chat's place, for whoever may read its records
 // a started chat's + menu after Attach: skills where there are some or one can be added. A new chat
 // has its own buttons for its agent and skills (ChatPickers)
 const plusLists = computed(() =>
-	(store.state.skills ?? []).length || page.can("Flow Skill", "create")
+	!single && ((store.state.skills ?? []).length || page.can("Flow Skill", "create"))
 		? [{ id: "skills", label: __("Skills"), icon: "lucide-book-open", startedOnly: true }]
 		: []
 );
@@ -550,6 +592,8 @@ onMounted(async () => {
 	// the app around the chat owns the window's viewport
 	if (ownsWindow) uninstallViewport = installViewport();
 	store.refreshModels();
+	// the one conversation opens at once: a message typed before it has loaded is already its own
+	if (single) store.openSession(mode.askedSession ?? route.params.session, { quiet: true });
 	await store.refreshSessions();
 	// the route watcher, a click or a first message may have moved on while the list loaded,
 	// and a page keeps its place
@@ -564,7 +608,30 @@ onMounted(async () => {
 function reopened(id) {
 	return !ownsWindow && id !== mode.askedSession;
 }
+const reopen = () => store.openSession(store.state.sessionId, { quiet: true });
+// the line over the box says it tries again, so it does, also when nothing is being sent
+const ASK_AGAIN = 4000;
+let gone = false;
+watch(
+	() => single && transport.server.down,
+	async (down) => {
+		while (down && transport.server.down && !gone) {
+			await new Promise((resolve) => setTimeout(resolve, ASK_AGAIN));
+			const session = store.state.sessionId;
+			if (!session || gone || document.hidden) continue;
+			if (store.state.unopened) {
+				await reopen();
+				continue;
+			}
+			await transport
+				.call("frappe.flow.api.entries", { session, since: Number.MAX_SAFE_INTEGER })
+				.catch(() => {});
+		}
+	},
+	{ immediate: true }
+);
 onBeforeUnmount(() => {
+	gone = true;
 	uninstallShortcuts?.();
 	uninstallFocusRings?.();
 	uninstallViewport?.();
