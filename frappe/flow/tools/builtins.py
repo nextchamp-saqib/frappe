@@ -845,8 +845,20 @@ def _needs_approval(error: BaseException) -> bool:
 
 
 def _error_text(e: Exception) -> str:
-	"""Some frappe exceptions carry their message in the message log, not str() — fall back to the type."""
-	return (str(e).strip() or e.__class__.__name__)[:_ERROR_LIMIT]
+	return error_message(e)[:_ERROR_LIMIT]
+
+
+def error_message(e: BaseException) -> str:
+	"""The refusal as the form would show it. Permission checks raise with no text and leave it in
+	`flags.error_message`; the notices shown before the error are in the message log."""
+
+	def plain(message: Any) -> str:  # msgprint stores its text escaped
+		return html.unescape(frappe.utils.strip_html_tags(str(message or ""))).strip()
+
+	text = str(e).strip() or plain(frappe.flags.error_message) or e.__class__.__name__
+	notices = dict.fromkeys(plain(m.get("message")) for m in frappe.local.message_log)
+	# one already in the text, even cut short there, is not repeated
+	return "\n".join([text, *(n for n in notices if n and n[:50] not in plain(text))])
 
 
 def _summarize_names(names: list[str] | None, limit: int = 6) -> str:

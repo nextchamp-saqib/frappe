@@ -1044,7 +1044,12 @@ class TestWriteTools(IntegrationTestCase):
 			("Guest", update, {"names": [self.todo.name], **closed}, "No permission"),
 			("Guest", delete, {"names": [self.todo.name]}, "No permission"),
 			# every user reads ToDo, but only the ones they own or are assigned
-			(probe, run_action, {"names": [self.todo.name], **comment}, f"{self.todo.name}: PermissionError"),
+			(
+				probe,
+				run_action,
+				{"names": [self.todo.name], **comment},
+				f"{self.todo.name}: You need the 'read' permission",
+			),
 		):
 			with self.subTest(tool.name, user=user):
 				frappe.set_user(user)
@@ -1055,6 +1060,21 @@ class TestWriteTools(IntegrationTestCase):
 		frappe.set_user("Guest")
 		with self.assertRaises(PermissionError):
 			create(doctype="User", records=[{"email": "x@example.com"}], ctx=CTX)
+
+	def test_a_refusal_carries_the_notices_shown_before_it(self):
+		def warn_then_refuse(doc, *args, **kwargs):
+			frappe.msgprint("This ToDo's owner is <b>away</b>.")
+			frappe.throw("Closing it needs a note & a date.")
+
+		frappe.clear_messages()
+		self.addCleanup(frappe.clear_messages)
+		with patch.object(ToDo, "validate", warn_then_refuse):
+			with self.assertRaises(ValueError) as refused:
+				update(doctype="ToDo", names=[self.todo.name], values={"status": "Closed"}, ctx=CTX)
+		self.assertEqual(
+			str(refused.exception),
+			f"{self.todo.name}: Closing it needs a note & a date.\nThis ToDo's owner is away.\nNothing was saved.",
+		)
 
 	def test_a_lost_savepoint_is_reported(self):
 		def end_savepoint_then_fail(doc, *args, **kwargs):
