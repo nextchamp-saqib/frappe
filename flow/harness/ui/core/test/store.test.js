@@ -1374,6 +1374,35 @@ function step(event) {
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 const running = async () => ({ entries: [{ type: "run_started", seq: 1 }], latest_seq: 1 })
 
+test("a host editor keeps Markdown whitespace on send and queue edits", async () => {
+	const calls = []
+	const queue = {
+		async send(sid, message) {
+			calls.push(message)
+			return { status: "queued" }
+		},
+		async change(key, message) {
+			calls.push(message)
+			return true
+		},
+	}
+	const client = hostClient([])
+	client.entries = running
+	const queued = ref([{ key: "q1", message: "before" }])
+	const flow = createFlowStore(client, { single: true, queue, queued })
+	await flow.openSession("s1")
+	await settle()
+	const draft = "    code\n\n> quoted  \n\n"
+	const edited = "    changed\n"
+	assert.equal(await flow.send("  \n", [], "queue", true), false)
+	assert.equal(await flow.send(draft, [], "queue", true), true)
+	const item = flow.state.queued.find((row) => row.key === "q1")
+	await flow.changeQueued(item, "  \n", true)
+	await flow.changeQueued(item, edited, true)
+	assert.deepEqual(calls, [draft, edited])
+	assert.equal(item.message, edited)
+})
+
 test("a host's queue: a message sent mid-run waits on its server, which says when it goes; a stop hands back the words", async () => {
 	const calls = []
 	const done = step({ type: "run_ended", seq: 2, reason: "done" })

@@ -269,7 +269,22 @@
 							<span v-for="(part, i) in skillParts" :key="i" :class="part.skill ? 'text-ink-blue-6' : 'text-ink-gray-9'">{{ part.text }}</span>
 						</div>
 					</div>
+					<component
+						v-if="ComposerInput"
+						:is="ComposerInput"
+						ref="box"
+						data-flow-box
+						v-model="text"
+						:disabled="disabled || locked"
+						:placeholder="placeholder"
+						:one-line="oneLine"
+						:tall="tall"
+						@keydown.capture="handleEditorEvent($event, onKey)"
+						@paste.capture="handleEditorEvent($event, onPaste)"
+						@select="syncCaret"
+					/>
 					<textarea
+						v-else
 						ref="box"
 						data-flow-box
 						v-model="text"
@@ -576,6 +591,9 @@ watch(
 const skillsEnabled = computed(() => flow.options.skillsEnabled !== false)
 
 const text = ref("")
+// The host editor exposes focus(), selectionStart and setSelectionRange() in Markdown offsets.
+// Forward data-flow-box and capture listeners to the editable, and emit select when the caret moves.
+const ComposerInput = inject("flowComposerInput", null)
 const box = ref(null)
 const fileInput = ref(null)
 const attachments = ref([])
@@ -696,6 +714,13 @@ function onFilesPicked(event) {
 	event.target.value = ""
 	// the file dialog moved focus off the textarea; typing should resume immediately
 	nextTick(() => box.value?.focus())
+}
+
+function handleEditorEvent(event, handle) {
+	if (locked.value || props.disabled) return
+	handle(event)
+	// An editor may still insert a paragraph or image after preventDefault().
+	if (event.defaultPrevented) event.stopPropagation()
 }
 
 function onPaste(event) {
@@ -823,11 +848,13 @@ watch(text, (value) => {
 
 // grow with content (wrapped lines included) up to the CSS max-height, then scroll
 function autosize() {
-	const el = box.value
+	const el = ComposerInput ? box.value?.$el : box.value
 	if (!el) return
-	el.style.height = "auto"
-	el.style.height = `${el.scrollHeight}px`
-	textScrollTop.value = el.scrollTop
+	if (!ComposerInput) {
+		el.style.height = "auto"
+		el.style.height = `${el.scrollHeight}px`
+		textScrollTop.value = el.scrollTop
+	}
 	// a draft of one line stays in the button row: the box changes its layout only when the words wrap or break, and
 	// goes back when it is empty, so that a letter typed and deleted does not make it jump
 	if (!text.value) grown.value = false
@@ -941,7 +968,7 @@ const skillCommands = computed(() =>
 )
 // known skill commands show in blue wherever they sit
 const skillParts = computed(() => {
-	if (!skillsEnabled.value) return null
+	if (ComposerInput || !skillsEnabled.value) return null
 	const parts = skillSegments(text.value, (flow.state.skills ?? []).map((skill) => skill.name))
 	return parts.some((part) => part.skill) ? parts : null
 })
@@ -1355,7 +1382,7 @@ async function submit(mode) {
 	// quotes travel as blockquotes under the message, code references as file:line tokens after them
 	const selectedQuotes = [...quotes.value]
 	const selectedCodeRefs = [...codeRefs.value]
-	const outgoing = asSent(value, selectedQuotes, selectedCodeRefs)
+	const outgoing = asSent(ComposerInput ? draftText : value, selectedQuotes, selectedCodeRefs)
 	const selectedAttachments = [...attachments.value]
 	const sendingSessionId = flow.state.sessionId
 	const mine = ++submissions
@@ -1370,7 +1397,10 @@ async function submit(mode) {
 		// them back rather than losing them. Only what went out: a ref or quote added
 		// meanwhile stays staged.
 		// words that came in ahead of these while files went up, such as a Stop's, stay
-		if (text.value.endsWith(draftText)) text.value = text.value.slice(0, text.value.length - draftText.length).trimEnd()
+		if (draftText && text.value.endsWith(draftText)) {
+			const before = text.value.slice(0, text.value.length - draftText.length)
+			text.value = ComposerInput ? before.replace(/\n\n$/, "") : before.trimEnd()
+		}
 		attachments.value = attachments.value.filter((item) => !selectedAttachments.includes(item))
 		flow.clearCodeRefs(selectedCodeRefs)
 		flow.clearQuotes(selectedQuotes)
@@ -1378,7 +1408,7 @@ async function submit(mode) {
 		// and sent: the box is empty, so a second Enter cannot send these words twice, and one that waits on a slow start would be lost.
 		// A chat that has no session yet is made by this send: the next waits for it, so that the two reach the server in order
 		if (flow.state.sessionId) submitting.value = false
-		if (await flow.send(outgoing, selectedAttachments, during)) {
+		if (await flow.send(outgoing, selectedAttachments, during, !!ComposerInput)) {
 			for (const item of selectedAttachments) revokePreview(item)
 		} else {
 			text.value = text.value ? `${draftText}\n\n${text.value}` : draftText // ahead of anything typed meanwhile
@@ -1408,9 +1438,10 @@ watch(
 	() => flow.state.draft,
 	(draft) => {
 		if (draft == null) return
-		// its quotes and code references come back as chips, not as their tokens
-		const { body, refs } = splitCodeRefs(typeof draft === "string" ? draft : draft.text)
-		const { body: plain, quotes: quoted } = splitQuotes(body)
+		// In a Markdown editor a final blockquote or @path:line can be literal text.
+		const source = typeof draft === "string" ? draft : draft.text ?? ""
+		const { body, refs } = ComposerInput ? { body: source, refs: [] } : splitCodeRefs(source)
+		const { body: plain, quotes: quoted } = ComposerInput ? { body, quotes: [] } : splitQuotes(body)
 		text.value = draft.keep ? [plain, text.value].filter(Boolean).join("\n\n") : plain
 		caretPos.value = text.value.length
 		if (!draft.keep) {
@@ -1474,9 +1505,9 @@ watch(
 	() => flow.state.queued.filter((item) => !item.steering).map((item) => item.key),
 	(keys) => {
 		if (editing.value == null || keys.includes(editing.value)) return
-		const changed = editText.value.trim()
+		const changed = ComposerInput ? editText.value : editText.value.trim()
 		editing.value = null
-		if (!changed || changed === editFrom) return
+		if (!changed.trim() || changed === editFrom) return
 		text.value = text.value ? `${text.value}\n\n${changed}` : changed
 		flow.notify(__("It had gone in already. Your change is in the box."))
 		nextTick(() => box.value?.focus())
@@ -1485,7 +1516,7 @@ watch(
 async function saveQueued(item) {
 	if (editing.value !== item.key) return
 	editing.value = null
-	await flow.changeQueued(item, editText.value)
+	await flow.changeQueued(item, editText.value, !!ComposerInput)
 	box.value?.focus()
 }
 

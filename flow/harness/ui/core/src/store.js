@@ -1112,9 +1112,9 @@ export function createFlowStore(client, options = {}) {
 	}
 
 	// `mode`, for words sent during a turn: "queue" or "steer"; without one, as the host's `steers` says
-	async function send(text, attachments = [], mode = null) {
-		const message = text.trim()
-		if (!message && !attachments.length) return false
+	async function send(text, attachments = [], mode = null, literal = false) {
+		const message = literal ? text : text.trim()
+		if (!message.trim() && !attachments.length) return false
 		// uploads and @-mentions stage through separate endpoints that each cap at
 		// MAX_ATTACHMENTS; only their sum rides the run, so check it before staging
 		// anything — otherwise both succeed and the run is rejected as oversized.
@@ -1374,9 +1374,9 @@ export function createFlowStore(client, options = {}) {
 	}
 
 	// A waiting message in other words: false when it could not be changed, as when the turn took it
-	async function changeQueued(item, text) {
-		const message = text.trim()
-		if (!state.queued.includes(item) || !message || message === item.message) return true
+	async function changeQueued(item, text, literal = false) {
+		const message = literal ? text : text.trim()
+		if (!state.queued.includes(item) || !message.trim() || message === item.message) return true
 		if (options.queue && !(await guard(() => options.queue.change(item.key, message)))) return false
 		Object.assign(item, { message, label: message })
 		return true

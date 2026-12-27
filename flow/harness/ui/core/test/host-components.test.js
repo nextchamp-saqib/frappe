@@ -4557,6 +4557,105 @@ test("a letter typed and deleted leaves the box as it was: it changes its layout
 	assert.equal(oneLine(), true)
 })
 
+function mountHostEditor(t, flow) {
+	const editor = {
+		props: ["modelValue", "disabled", "placeholder"],
+		emits: ["update:modelValue", "select"],
+		methods: { focus() { this.$el.focus() } },
+		render() {
+			return h("div", {
+				tabindex: 0,
+				contenteditable: !this.disabled,
+				onInput: () => this.$emit("update:modelValue", this.$el.textContent),
+			}, this.modelValue)
+		},
+	}
+	const composer = ref(null)
+	const { el } = mount(t, {
+		setup() {
+			provide("flowComposerInput", editor)
+			return () => h(Composer, { ref: composer, commands: [], mentions: false, imagesOnly: false })
+		},
+	}, {}, flow)
+	const box = el.querySelector("[data-flow-box]")
+	return { el, box, composer: composer.value }
+}
+
+test("a host editor edits the exposed Markdown draft and Enter sends it before the editor handles the key", async (t) => {
+	const sent = []
+	const flow = composerFlow({
+		send: async (text, files, mode, literal) => sent.push([text, literal]) > 0,
+	})
+	const { box, composer } = mountHostEditor(t, flow)
+	assert.equal(document.activeElement, box)
+	composer.text = "    code\n\n> **quoted**"
+	await nextTick()
+	assert.equal(box.textContent, "    code\n\n> **quoted**")
+	box.textContent += "\n\n_reply_  \n\n"
+	box.dispatchEvent(new window.Event("input", { bubbles: true }))
+	await nextTick()
+	assert.equal(composer.text, "    code\n\n> **quoted**\n\n_reply_  \n\n")
+	let received = false
+	box.addEventListener("keydown", () => (received = true))
+	keydown(box, { key: "Enter", shiftKey: true })
+	assert.ok(received)
+	received = false
+	keydown(box, { key: "Enter" })
+	await settle()
+	assert.equal(received, false)
+	assert.deepEqual(sent, [["    code\n\n> **quoted**\n\n_reply_  \n\n", true]])
+	assert.equal(box.textContent, "")
+})
+
+test("a host editor restores literal quote and reference endings even during an upload", async (t) => {
+	let uploaded
+	const flow = composerFlow({
+		setDraft: (draft) => (flow.state.draft = draft),
+		prepareAttachment: () => new Promise((resolve) => (uploaded = resolve)),
+		send: async () => true,
+	})
+	const { box, composer } = mountHostEditor(t, flow)
+	for (const text of ["    code\n\n> end", "> end  \n\n", "@file:42"]) {
+		flow.state.draft = { text, keep: false }
+		await settle()
+		assert.equal(box.textContent, text)
+	}
+	composer.addFiles([new window.File(["document"], "notes.pdf", { type: "application/pdf" })])
+	await nextTick()
+	keydown(box, { key: "Enter" })
+	await nextTick()
+	const text = "    code\n\n> end  \n\n"
+	flow.state.draft = { text, keep: true }
+	await nextTick()
+	uploaded({ id: "F1" })
+	await settle()
+	assert.equal(box.textContent, text)
+})
+
+test("a host editor keeps whitespace when a queued edit is saved or overtaken", async (t) => {
+	const saved = []
+	const flow = composerFlow({ changeQueued: (item, text, literal) => saved.push([text, literal]) })
+	const { el, box } = mountHostEditor(t, flow)
+	flow.state.queued = [{ key: "q1", message: "before", label: "before" }]
+	await nextTick()
+	el.querySelector('button[title="before"]').click()
+	await nextTick()
+	const first = el.querySelector("textarea")
+	first.value = "    edit  \n"
+	first.dispatchEvent(new window.Event("input"))
+	keydown(first, { key: "Enter" })
+	await settle()
+	assert.deepEqual(saved, [["    edit  \n", true]])
+	el.querySelector('button[title="before"]').click()
+	await nextTick()
+	const field = el.querySelector("textarea")
+	field.value = "    changed\n\n"
+	field.dispatchEvent(new window.Event("input"))
+	flow.state.queued = []
+	await settle()
+	assert.equal(box.textContent, "    changed\n\n")
+})
+
 test("a spreadsheet range pastes as its text, a screenshot as a picture", async (t) => {
 	const createObjectURL = URL.createObjectURL
 	URL.createObjectURL = () => "blob:shot"
