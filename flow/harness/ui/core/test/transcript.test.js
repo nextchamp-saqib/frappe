@@ -171,12 +171,14 @@ test("the status line tracks the run: Working, Retrying, Compacting, then clear"
 test("the context reading clears on a compaction or a model change, while spend adds up", () => {
 	const conversation = initialConversation()
 	applyEvent(conversation, { type: "usage", input_tokens: 70_000, output_tokens: 1_000 })
-	applyEvent(conversation, { type: "usage", input_tokens: 80_000, output_tokens: 2_000 })
+	applyEvent(conversation, { type: "usage", input_tokens: 80_000, output_tokens: 2_000, ts: 1_700_000_000 })
 	assert.equal(conversation.usage.input + conversation.usage.output, 153_000)
 	assert.equal(conversation.contextTokens, 82_000)
+	assert.equal(conversation.contextAt, 1_700_000_000)
 	applyEvent(conversation, { type: "compaction", seq: 1, compact_up_to_seq: 0 })
 	assert.equal(conversation.usage.input + conversation.usage.output, 153_000)
 	assert.equal(conversation.contextTokens, 0)
+	assert.equal(conversation.contextAt, null)
 
 	// the context window never carries across a model change
 	applyEvent(conversation, { type: "model_changed", model: "codex/gpt-5.6-sol" })

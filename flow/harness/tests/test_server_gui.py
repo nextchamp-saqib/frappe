@@ -227,6 +227,7 @@ def test_session_title_context_and_delete(tmp_path):
 	detail = c.get(f"/sessions/{sid}").json()
 	assert detail["title"] == first_line
 	assert detail["context_tokens"] > 0  # mock reports usage
+	assert detail["context_at"] > 0
 	assert c.get("/sessions").json()["sessions"][0]["title"] == first_line
 
 	assert c.delete(f"/sessions/{sid}").json() == {"status": "deleted"}

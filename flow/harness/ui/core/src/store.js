@@ -748,6 +748,7 @@ export function createFlowStore(client, options = {}) {
 		state.conversation.model = info.model
 		state.conversation.reasoningEffort = info.reasoning_effort ?? null
 		state.conversation.contextTokens = info.context_tokens ?? 0
+		state.conversation.contextAt = info.context_at ?? null
 		// the log's messages take down the bubbles they echo, never one that waits for this load
 		const waiting = state.conversation.sending.filter((item) => item.waits)
 		state.conversation.sending = state.conversation.sending.filter((item) => !item.waits)

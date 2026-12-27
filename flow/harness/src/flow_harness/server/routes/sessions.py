@@ -235,6 +235,7 @@ def create_sessions_router(
 			# these block on a file read
 			"title": await asyncio.to_thread(store.title, sid),
 			"context_tokens": session.transcript.context_tokens,
+			"context_at": session.transcript.context_at,
 			"context_window": session.transcript.context_window
 			or await asyncio.to_thread(context_window_for, session.model),
 			"supports_images": await asyncio.to_thread(model_supports_images, session.model),

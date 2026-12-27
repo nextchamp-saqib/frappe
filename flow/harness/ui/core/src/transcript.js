@@ -97,6 +97,7 @@ export function initialConversation() {
 		// one record per model request, in log order, for the per-step token view
 		requests: [],
 		contextTokens: 0,
+		contextAt: null, // when that size was reported, unix seconds
 		contextWindow: null,
 		latestSeq: 0,
 		lastError: null,
@@ -222,6 +223,7 @@ function foldEvent(s, e) {
 			// The compacted summary has a different context size. Until the next
 			// provider report arrives, the old pre-compaction count is invalid.
 			s.contextTokens = 0
+			s.contextAt = null
 			break
 		case "approval_required":
 			s.pendingApproval = { seq: e.seq, calls: e.calls, answers: {} }
@@ -247,14 +249,17 @@ function foldEvent(s, e) {
 			s.model = e.model
 			s.reasoningEffort = e.reasoning_effort ?? null
 			s.contextTokens = 0
+			s.contextAt = null
 			break
 		case "usage":
 			addUsage(s, e)
 			recordRequest(s, e)
 			if (e.context_window != null) s.contextWindow = e.context_window
 			// the summarizer's own call prompts with its own text: spend, not context
-			if (!e.standalone && (e.input_tokens ?? 0) + (e.output_tokens ?? 0) > 0)
+			if (!e.standalone && (e.input_tokens ?? 0) + (e.output_tokens ?? 0) > 0) {
 				s.contextTokens = (e.input_tokens ?? 0) + (e.output_tokens ?? 0)
+				s.contextAt = e.ts ?? null
+			}
 			break
 		case "run_error":
 			s.lastError = e

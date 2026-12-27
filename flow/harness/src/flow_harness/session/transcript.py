@@ -254,6 +254,7 @@ class Transcript:
 		self.reasoning_effort: ReasoningEffort | None = None
 		self.context_window: int | None = None
 		self.context_tokens: int | None = None
+		self.context_at: float | None = None  # when that size was reported, from which a provider's cache counts
 		self.context_message_count: int = 0
 		# the session an engine keeps beside this log, as its last message on this branch names it
 		# (`AssistantMessage.response_id`), and as the log's last one does: they differ after a rewind
@@ -401,6 +402,7 @@ class Transcript:
 			self.reasoning_effort = event.reasoning_effort
 			self.context_window = None
 			self.context_tokens = None
+			self.context_at = None
 			self.context_message_count = 0
 		elif isinstance(event, Usage):
 			self.engine_cost += event.cost + (event.before or 0) if event.purpose is None else 0
@@ -409,6 +411,7 @@ class Transcript:
 			if reported_context_tokens > 0:
 				self.context_window = event.context_window or self.context_window
 				self.context_tokens = reported_context_tokens
+				self.context_at = event.ts
 				self.context_message_count = len(self.messages)
 		elif isinstance(event, Compaction):
 			self._unanswered_compaction = True
@@ -432,6 +435,7 @@ class Transcript:
 			*kept,
 		]
 		self.context_tokens = None
+		self.context_at = None
 		self.context_message_count = 0
 
 	def _close_turn(self) -> None:

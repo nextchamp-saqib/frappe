@@ -313,11 +313,14 @@ def test_compaction_folds_the_prefix_by_seq_into_a_summary(tmp_path):
 	):
 		log.append(event)
 		live.record(event)
+		if event.type == "usage" and not event.standalone:
+			assert live.context_at == event.ts is not None
 
 	assert live.messages is messages
 	assert _texts(live) == [COMPACTION_SUMMARY_PREFIX + "S2", "Y", "C"]
 	assert live.messages[0].seq == 4  # retained messages stay newer than the compacted boundary
 	assert live.context_tokens is None
+	assert live.context_at is None
 	assert live.context_message_count == 0
 	assert live.leaf_seq == 10
 	assert live.missing_results() == ()
