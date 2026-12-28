@@ -720,6 +720,20 @@ async def test_an_agent_may_skip_a_claude_md_of_its_setup_and_keep_the_rest(make
 	assert "memory_excludes" not in make().config.model_dump()["claude_code"]  # saved as before when unset
 
 
+async def test_a_session_may_set_claude_codes_own_settings_but_not_hooks_or_keys(make):
+	own = {"includeGitInstructions": False, "skillOverrides": {"deploy": "off"}}
+	session = make(claude_code={"settings": own})
+	await say(session, ["say", "ok"])
+	args = record(session, "args")[0]
+	settings = json.loads(args[args.index("--settings") + 1])
+	assert settings.pop("hooks")["PreToolUse"], "the gate stays beside it"
+	assert {key: settings[key] for key in own} == own
+	assert "settings" not in make().config.model_dump()["claude_code"]  # saved as before when unset
+	for name in ("hooks", "disableAllHooks", "claudeMdExcludes", "env"):
+		with pytest.raises(ValueError, match=name):
+			ClaudeCodeConfig(settings={name: True})
+
+
 async def test_a_server_may_be_limited_to_named_tools_and_others_hidden(make):
 	session = make()
 	await say(session, ["say", "ok"])

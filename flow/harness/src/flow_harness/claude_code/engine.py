@@ -727,9 +727,11 @@ class _Run(Run[str]):
 		self._respond(request_id, {"mcp_response": answer})
 
 	def _settings(self) -> dict:
-		"""What `--settings` adds to Claude Code's own: the gate (`_gate`), and the CLAUDE.md files it skips."""
+		"""What `--settings` adds to Claude Code's own: the session's `settings`, the gate (`_gate`), and the
+		CLAUDE.md files it skips."""
 		own = self._inputs.config.claude_code
 		return {
+			**own.settings,
 			**(_gate(own, self._own_tools()) if own.mcp_tools or not own.own_mcp else {}),
 			**({"claudeMdExcludes": own.memory_excludes} if own.memory_excludes else {}),
 		}

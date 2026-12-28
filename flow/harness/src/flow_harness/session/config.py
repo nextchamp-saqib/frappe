@@ -7,7 +7,15 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_serializer, model_validator
+from pydantic import (
+	BaseModel,
+	ConfigDict,
+	Field,
+	PrivateAttr,
+	field_validator,
+	model_serializer,
+	model_validator,
+)
 
 from flow_harness.events import ReasoningEffort
 
@@ -212,6 +220,9 @@ class ClaudeCodeConfig(BaseModel):
 		memory_excludes: CLAUDE.md files of those settings not loaded (Claude Code's `claudeMdExcludes`:
 			absolute paths or globs), such as a user's own file written for another tool. Their hooks and
 			skills still load.
+		settings: More of Claude Code's own settings for this session, by the names of its settings files
+			(`includeGitInstructions`, `skillOverrides`, ...); they outrank those of `setting_sources`. Not `env`,
+			whose keys API responses would show, nor the hooks and `claudeMdExcludes`, which are Flow's to set.
 		add_dirs: Folders it may use beside `cwd`.
 		launcher: A command put before `claude`, such as a sandbox. It must replace itself
 			with the command it is given, so that a stop reaches it.
@@ -248,6 +259,7 @@ class ClaudeCodeConfig(BaseModel):
 	disallowed_tools: list[str] = Field(default_factory=list)
 	setting_sources: list[Literal["user", "project", "local"]] = Field(default_factory=list)
 	memory_excludes: list[str] = Field(default_factory=list)
+	settings: dict[str, Any] = Field(default_factory=dict)
 	add_dirs: list[str] = Field(default_factory=list)
 	launcher: list[str] = Field(default_factory=list)
 	permission_mode: Literal["bypassPermissions", "acceptEdits", "default", "dontAsk", "plan"] = (
@@ -266,13 +278,28 @@ class ClaudeCodeConfig(BaseModel):
 				raise ValueError(f"mcp_tools: {server!r} must be letters, digits, '-' and single '_'")
 		return self
 
+	@field_validator("settings")
+	@classmethod
+	def _check_settings(cls, settings: dict[str, Any]) -> dict[str, Any]:
+		# the gate on MCP tools is a hook in the same settings; `env` may hold keys, which only `mcp_servers` hides
+		if taken := {"hooks", "disableAllHooks", "claudeMdExcludes", "env"} & set(settings):
+			raise ValueError(f"settings: {', '.join(sorted(taken))} cannot be set here")
+		return settings
+
 	@model_serializer(mode="wrap")
 	def _only_when_set(self, handler):
 		"""A session saved without a chat from elsewhere stays one the code before it can open."""
 		data = handler(self)
 		if data.get("continue_from") is None:
 			data.pop("continue_from", None)
-		for key in ("own_mcp", "mcp_tools", "disallowed_tools", "memory_excludes", "deferred_tools"):
+		for key in (
+			"own_mcp",
+			"mcp_tools",
+			"disallowed_tools",
+			"memory_excludes",
+			"settings",
+			"deferred_tools",
+		):
 			if not data.get(key):
 				data.pop(key, None)
 		if data.get("permission_mode") == "bypassPermissions":
