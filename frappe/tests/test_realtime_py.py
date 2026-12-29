@@ -47,6 +47,7 @@ if "socketio" not in sys.modules and not _socketio_is_installed():
 	sys.modules["socketio.exceptions"] = _exc_mod
 
 import httpx
+from werkzeug.wsgi import ClosingIterator
 
 from frappe.realtime import auth as auth_mod
 from frappe.realtime import bridge as bridge_mod
@@ -514,6 +515,25 @@ class TestLocalRequest(unittest.IsolatedAsyncioTestCase):
 		with self._wsgi(status="403 FORBIDDEN"):
 			with self.assertRaises(ValueError):
 				await self._request()("/api/method/x")
+
+	async def test_response_is_closed(self):
+		# `frappe.destroy` runs when the response is closed, on the thread that made the request.
+		closed = []
+
+		def application(environ, start_response):
+			failed = environ["PATH_INFO"].endswith("refused")
+			start_response("403 FORBIDDEN" if failed else "200 OK", [("Content-Type", "application/json")])
+			return ClosingIterator([b"{}"], lambda: closed.append(threading.get_ident()))
+
+		stub = types.ModuleType("frappe.app")
+		stub.application = application
+		with patch.dict(sys.modules, {"frappe.app": stub}), patch.object(auth_mod, "_local_client", None):
+			await self._request()("/api/method/x")
+			self.assertEqual(len(closed), 1)
+			with self.assertRaises(ValueError):
+				await self._request()("/api/method/refused")
+			self.assertEqual(len(closed), 2)
+		self.assertNotIn(threading.get_ident(), closed)
 
 	async def test_empty_body_is_omitted_not_sent_as_null(self):
 		with self._wsgi() as seen:

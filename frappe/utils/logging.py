@@ -120,8 +120,8 @@ def _enqueue_connection_closure():
 		frappe.job.after_job.add(close_log_db)
 	else:
 		# A console, a patch, a `bench execute` or a test runner: there is no request or job
-		# to hang the cleanup on, and `frappe.destroy` closes `frappe.db` without knowing
-		# about this connection. `SQLiteDatabase.commit` opens a fresh transaction straight
+		# to hang the cleanup on. `frappe.destroy` closes this connection too, but not every
+		# process calls it before it ends. `SQLiteDatabase.commit` opens a fresh transaction straight
 		# after committing, so a connection left open holds one for the life of the process
 		# and every other writer queues behind it. Fall back to interpreter shutdown.
 		import atexit

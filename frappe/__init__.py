@@ -470,12 +470,17 @@ class init_site:
 
 
 def destroy():
-	"""Closes connection and releases werkzeug local."""
+	"""Closes the connections, the log database's too, and releases werkzeug local."""
+	log_db = getattr(local, "log_db", None)
 	try:
 		if db:
 			db.close()
 	finally:
-		release_local(local)
+		try:
+			if log_db:
+				log_db.close()
+		finally:
+			release_local(local)
 
 
 _redis_init_lock = threading.Lock()

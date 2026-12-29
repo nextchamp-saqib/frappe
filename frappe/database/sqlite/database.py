@@ -1,6 +1,7 @@
 import re
 import sqlite3
 import warnings
+import weakref
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -174,7 +175,12 @@ class SQLiteDatabase(SQLiteExceptionUtil, Database):
 		conn.create_function("datediff", 2, difference_in_calendar_days, deterministic=True)
 		conn.create_function("frappe_date_format", 2, format_datetime_with_mariadb_tokens, deterministic=True)
 		conn.create_function("frappe_json_contains", 2, json_contains_mariadb_value, deterministic=True)
-		conn.create_function("frappe_unix_timestamp", 1, self._convert_to_unix_timestamp)
+		# weak: the garbage collector does not see a function that a connection holds, so one that
+		# holds this object, and with it the connection, would keep both open for ever
+		database = weakref.ref(self)
+		conn.create_function(
+			"frappe_unix_timestamp", 1, lambda value: database()._convert_to_unix_timestamp(value)
+		)
 		conn.create_function("now", 0, now)
 		pragmas = {
 			"journal_mode": "WAL",

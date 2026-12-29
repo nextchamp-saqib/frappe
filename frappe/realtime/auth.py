@@ -231,6 +231,7 @@ def _make_local_request(headers: dict[str, str]) -> WebRequest:
 			query_string=params or {},
 			headers=headers,
 			follow_redirects=True,
+			buffered=True,  # closes the response, and with it what the request opened (`frappe.destroy`)
 			**({"json": body} if body is not None else {}),
 		)
 		if response.status_code >= 400:

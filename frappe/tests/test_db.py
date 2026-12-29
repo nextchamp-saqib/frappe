@@ -1,8 +1,11 @@
 # Copyright (c) 2022, Frappe Technologies Pvt. Ltd. and Contributors
 # License: MIT. See LICENSE
 
+import contextvars
 import datetime
+import gc
 import sqlite3
+import weakref
 from decimal import Decimal
 from math import ceil
 from random import choice
@@ -34,6 +37,30 @@ class TestDB(IntegrationTestCase):
 	@run_only_if(db_type_is.SQLITE)
 	def test_sqlite_busy_timeout_allows_short_writer_contention(self):
 		self.assertEqual(frappe.db.sql("PRAGMA busy_timeout")[0][0], 15_000)
+
+	def test_destroy_closes_the_log_database(self):
+		from frappe.utils.logging import get_log_db
+
+		site = frappe.local.site
+
+		def work():  # as on a thread of its own: neither a request nor a job
+			frappe.init(site, force=True)
+			frappe.connect()
+			database, log_database = frappe.local.db, get_log_db()
+			frappe.destroy()
+			return database._conn, log_database._conn
+
+		self.assertEqual(contextvars.Context().run(work), (None, None))
+
+	@run_only_if(db_type_is.SQLITE)
+	def test_sqlite_connection_nobody_closed_is_reclaimed(self):
+		database = get_db(cur_db_name=frappe.db.cur_db_name)
+		database.connect()
+		self.assertTrue(database.sql("select frappe_unix_timestamp('1970-01-02 00:00:00')")[0][0])
+		forgotten = weakref.ref(database)
+		del database
+		gc.collect()
+		self.assertIsNone(forgotten())
 
 	@run_only_if(db_type_is.SQLITE)
 	def test_sqlite_cuts_back_a_wal_grown_past_its_limit(self):
