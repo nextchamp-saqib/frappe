@@ -113,6 +113,52 @@ Its `model-warning` slot replaces the line over the pickers that says the chat's
 can't be used, for a host that can say why or link to the fix. While it renders nothing,
 the line stays.
 
+### A phone's box
+
+`round` makes the box one round line in a narrow frame (under 768px): 16px text, so a phone does
+not zoom, growing with the words, files and quotes in rows above them, and a send button only when
+there is something to send or stop. A wide frame is not touched. The "+" does what it does otherwise, unless
+the host fills the `plus` slot: then a press opens that, and the `toolbar` slot is not drawn in the box, so the host
+can put the same pickers there. Without `plus`, `toolbar` takes the width its buttons need and the words get the
+rest. Beside an approval mode that is two 40px buttons in a 320px frame and three at 393px, without one three
+and four; one more still stands in the row, but breaks words in the middle, and buttons that do not fit at all wrap onto
+a line of their own. More than that belongs in `plus`. That slot stays mounted, so a sheet can slide out:
+
+```vue
+<Composer round>
+	<template #toolbar><AgentPicker /></template>
+	<template #plus="{ open, close, camera, photos, files }">
+		<MySheet :open="open" @close="close">
+			<button @click="camera(), close()">Camera</button>
+			<button @click="photos(), close()">Photos</button>
+			<button @click="files(), close()">Files</button>
+			<AgentPicker />
+		</MySheet>
+	</template>
+</Composer>
+```
+
+- `open`, `close()` — whether the "+" was pressed, and the way back. `close` leaves the focus to the host's sheet.
+- `camera()`, `photos()`, `files()` — the camera, the photo library (several) and any file (images only
+  with `imagesOnly`). What is picked is attached as always. Call them in the press itself, before or after
+  `close()`: a browser opens no picker later than that.
+- `insert(word)`, `openPalette(view)` — as in `plus-list` and `toolbar`; both close it.
+
+An editor given as `flowComposerInput` gets `one-line` at any height there, and its text size in
+`--flow-chat-text`.
+
+`openPictures(pictures, index)` in the store's options shows pictures in the host's own viewer instead of
+Flow's: the pictures of the message (or the box) in which one was pressed, as `[{ src, name }]`, and which one.
+
+```js
+createFlowStore(client, { openPictures: (pictures, index) => (viewer.value = { pictures, index }) })
+```
+
+It is asked at each press: when it answers `false` (a frame that is wide again, say), Flow opens its own viewer as if none was given; any other answer, also none, means the host has it.
+
+The addresses hold while the message is in the thread or the picture in the box; a viewer that outlives
+that fetches them first.
+
 A host's own command, or a picker calling `openPalette(view)`, opens the `palette`
 slot, scoped with `view`, `close()` and `back()` (to the commands list); the host
 renders its page above the composer when `view` is its own:

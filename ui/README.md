@@ -109,6 +109,19 @@ import { FlowChat } from "@framework/ui/FlowChat";
 </template>
 ```
 
+For a phone, `round-box` makes the box one round line in a narrow frame, the `plus` slot is what its "+" opens (it then takes over what is in `toolbar`), and `open-pictures` shows a message's pictures in the app's own viewer:
+
+```vue
+<FlowChat :path="path" round-box :open-pictures="(pictures, index) => (viewer = { pictures, index })">
+  <template #toolbar><ModelPicker /></template>
+  <template #plus="{ open, close, camera, photos, files }">
+    <AddSheet :open="open" @close="close" @camera="camera" @photos="photos" @files="files" />
+  </template>
+</FlowChat>
+```
+
+See "A phone's box" in `flow/harness/ui/README.md`.
+
 It needs, beyond the steps above:
 
 - `frameworkUI()` in the Vite config. It resolves the chat's imports against the app, as it does this package's own.

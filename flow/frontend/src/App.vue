@@ -9,6 +9,9 @@
 		<FlowPage v-if="boot" :boot="boot">
 			<template #note><slot name="note" /></template>
 			<template v-if="$slots.toolbar" #toolbar><slot name="toolbar" /></template>
+			<template v-if="$slots.plus" #plus="scope"
+				><slot name="plus" v-bind="scope"
+			/></template>
 			<template v-if="$slots.thread" #thread><slot name="thread" /></template>
 		</FlowPage>
 		<div

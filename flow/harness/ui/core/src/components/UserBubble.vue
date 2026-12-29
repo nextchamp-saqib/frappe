@@ -11,7 +11,7 @@
 					class="h-[72px] w-[72px] flex-none cursor-zoom-in overflow-hidden rounded-6 border border-outline-gray-2 bg-surface-base shadow-sm"
 					:title="item.name"
 					:aria-label="__('View {0}', [item.name])"
-					@click="viewer = item"
+					@click="view(item)"
 				>
 					<img :src="previews[item.id]" :alt="item.name" class="h-full w-full object-cover" />
 				</button>
@@ -150,6 +150,12 @@ const sent = Object.fromEntries(
 )
 const previews = ref({ ...sent })
 const viewer = ref(null)
+// a host with a viewer of its own gets all the message's pictures, and which one was pressed; its `false` leaves it to Flow's
+function view(item) {
+	const { openPictures } = flow.options ?? {}
+	const pictures = imageTiles.value.map(({ id, name }) => ({ src: previews.value[id], name }))
+	if (!openPictures || openPictures(pictures, imageTiles.value.indexOf(item)) === false) viewer.value = item
+}
 let disposed = false
 
 onMounted(() => {

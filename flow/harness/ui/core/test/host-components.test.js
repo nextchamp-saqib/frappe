@@ -5003,3 +5003,192 @@ test("a step's row is a native button in an app that registers Button for all it
 	await settle()
 	assert.ok(el.querySelector(".lucide-chevron-right").classList.contains("rotate-90"))
 })
+
+const narrowFrame = (t) => {
+	layout.narrow = true
+	t.after(() => (layout.narrow = false))
+}
+// a phone's box with the host's "+" and pickers; `scope` holds what the "+" was last given
+function roundBox(t, flow, props = {}) {
+	narrowFrame(t)
+	const given = {}
+	const host = reactive({ round: true, plus: true, ...props })
+	const { el } = mount(t, {
+		render: () => h(Composer, { ref: "composer", commands: [], mentions: false, imagesOnly: false, round: host.round }, {
+			toolbar: () => h("button", { "data-test": "picker" }, "Agent"),
+			...(host.plus ? { plus: (scope) => (Object.assign(given, scope), h("div", { "data-test": "sheet" }, String(scope.open))) } : {}),
+		}),
+	}, {}, flow)
+	return { el, host, given, box: el.querySelector("fieldset textarea") }
+}
+const picture = (name) => new dom.window.File(["pixels"], name, { type: "image/png" })
+const giveFiles = async (input, files) => {
+	Object.defineProperty(input, "files", { configurable: true, value: files })
+	input.dispatchEvent(new dom.window.Event("change", { bubbles: true }))
+	await settle()
+}
+function pictureURLs(t) {
+	const { createObjectURL, revokeObjectURL } = URL
+	URL.createObjectURL = (file) => `blob:${file.name}`
+	URL.revokeObjectURL = () => {}
+	t.after(() => Object.assign(URL, { createObjectURL, revokeObjectURL }))
+}
+
+test("the box is round only where the host asks and the frame is narrow, where a host's + takes its pickers' place and is given what opens and closes it", async (t) => {
+	const { el, host, given } = roundBox(t, composerFlow())
+	const round = () => !!el.querySelector(".flow-round-box")
+	const picker = () => !!el.querySelector("[data-test=picker]")
+	const sheet = () => el.querySelector("[data-test=sheet]")?.textContent
+	assert.deepEqual([round(), picker(), sheet()], [true, false, "false"])
+
+	el.querySelector("button[aria-label=Add]").click()
+	await nextTick()
+	assert.equal(sheet(), "true")
+	given.close()
+	await nextTick()
+	assert.equal(sheet(), "false")
+	given.insert("today")
+	await settle()
+	assert.equal(el.querySelector("fieldset textarea").value, "today")
+	given.openPalette("models")
+	await settle()
+	assert.ok(el.querySelector("[data-stub=ModelPalette]"))
+
+	// without a host's + the pickers stay in the round row
+	host.plus = false
+	await settle()
+	assert.deepEqual([round(), picker(), sheet()], [true, true, undefined])
+
+	host.plus = true
+	layout.narrow = false
+	await settle()
+	assert.deepEqual([round(), picker(), sheet()], [false, true, undefined])
+	layout.narrow = true
+	host.round = false
+	await settle()
+	assert.deepEqual([round(), picker(), sheet()], [false, true, undefined])
+})
+
+test("camera, photos and files of a host's + each open a picker of their own, and what it gives is attached", async (t) => {
+	pictureURLs(t)
+	const { el, given } = roundBox(t, composerFlow())
+	const opened = []
+	t.mock.method(dom.window.HTMLInputElement.prototype, "click", function () { opened.push(this) })
+	for (const source of ["camera", "photos", "files"]) {
+		given[source]()
+		await giveFiles(opened.at(-1), [picture(`${source}.png`)])
+		assert.ok(el.querySelector(`button[aria-label='Remove ${source}.png']`), source)
+	}
+	assert.deepEqual(
+		opened.map((input) => [input.getAttribute("capture"), input.accept.includes("image/"), input.multiple]),
+		[["environment", true, false], [null, true, true], [null, false, true]],
+	)
+})
+
+test("a host is asked at each press on a picture, in the box and in a message, to show them all; its false, or no such host, leaves it to Flow's viewer", async (t) => {
+	pictureURLs(t)
+	const UserBubble = await loadComponent("UserBubble")
+	const asked = []
+	let answer
+	const openPictures = (pictures, index) => (asked.push([pictures, index]), answer)
+	const viewer = () => document.querySelector("[data-stub=ImageViewer], [role=dialog][aria-modal=true]")
+	const names = ["one.png", "two.png"]
+	const press = async (el) => {
+		el.querySelector("button:has(img[alt='two.png'])").click()
+		await nextTick()
+		return !!viewer()
+	}
+	for (const given of [openPictures, undefined]) {
+		const options = { ...composerFlow().options, openPictures: given }
+		const { el: box, unmount: closeBox } = mount(t, Composer, { commands: [], mentions: false }, composerFlow({ options }))
+		await giveFiles(box.querySelector("input[type=file]"), names.map(picture))
+		const content = names.map((name) => ({ type: "attachment", id: name, name, kind: "image" }))
+		const flow = composerFlow({ options, sentPreview: (id) => `blob:${id}` })
+		const { el: message, unmount: closeMessage } = mount(t, UserBubble, { entry: { type: "user_message", seq: 1, content } }, flow)
+		for (const [el, close] of [[box, closeBox], [message, closeMessage]]) {
+			asked.length = 0
+			answer = undefined
+			assert.equal(await press(el), !given)
+			answer = false // the same page, now in a wide frame
+			assert.equal(await press(el), true)
+			const all = [names.map((name) => ({ src: `blob:${name}`, name })), 1]
+			assert.deepEqual(asked, given ? [all, all] : [])
+			close()
+			assert.equal(viewer(), null)
+		}
+	}
+})
+
+test("in a round box a touch gives the focus back only where the box had it, a key on a button always, and a field that loses it never", async (t) => {
+	pictureURLs(t)
+	const flow = composerFlow({
+		abort: async () => {},
+		send: async () => true,
+		sendQueued() {},
+		removeQueued() {},
+		changeQueued: async () => {},
+		removeQuote: () => (flow.state.quotes = []),
+	})
+	const { el, host, box } = roundBox(t, flow)
+	const titled = (name) => [...el.querySelectorAll("button")].find((b) => [b.ariaLabel, b.getAttribute("aria-label"), b.title, b.textContent.trim()].includes(name))
+	const acts = {
+		"Remove a.png": () => giveFiles(el.querySelector("input[type=file]"), [picture("a.png")]),
+		"Remove quote": () => (flow.state.quotes = ["Two rows"]),
+		"Take it back": () => (flow.state.queued = [{ key: "q", label: "Next", message: "Next" }]),
+		Steer: () => (flow.state.queued = [{ key: "q", label: "Next", message: "Next" }]),
+		Stop: () => {},
+	}
+	const focused = async (name, how, inUse) => {
+		await acts[name]()
+		await settle()
+		inUse ? box.focus() : document.activeElement.blur()
+		const button = titled(name)
+		if (how === "key") {
+			button.focus()
+			keydown(button, { key: "Enter" })
+		} else {
+			button.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }))
+			document.activeElement.blur()
+		}
+		button.click()
+		await settle()
+		const there = document.activeElement === box
+		flow.state.queued = []
+		await settle()
+		return there
+	}
+	const pass = clock(t)
+	for (const name of Object.keys(acts)) {
+		for (const [how, inUse, expected] of [["touch", false, false], ["touch", true, true], ["key", false, true], ["touch", false, false]]) {
+			pass(1000) // past the guard against a second press
+			assert.equal(await focused(name, how, inUse), expected, `${name} by ${how}, box ${inUse ? "" : "not "}in use`)
+		}
+	}
+	assert.equal(document.activeElement, document.body)
+
+	// a waiting message's own field: a phone's keyboard put away ends it with no press, Enter goes on in the box
+	const change = async (end, typed = true) => {
+		flow.state.queued = [{ key: "q", label: "Next", message: "Next" }]
+		await nextTick()
+		box.focus()
+		const words = titled("Next")
+		words.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true }))
+		words.click()
+		await nextTick()
+		const field = el.querySelector("textarea[aria-label='Change the queued message']")
+		assert.equal(document.activeElement, field)
+		if (typed) keydown(field, { key: "x" })
+		end(field)
+		await settle()
+		return document.activeElement === box
+	}
+	assert.equal(await change((field) => field.blur()), false)
+	assert.equal(await change((field) => field.blur(), false), false)
+	assert.equal(await change((field) => keydown(field, { key: "Enter" })), true)
+
+	// no other box asks whether it had the focus
+	host.round = false
+	await settle()
+	pass(1000)
+	assert.equal(await focused("Take it back", "touch", false), true)
+})

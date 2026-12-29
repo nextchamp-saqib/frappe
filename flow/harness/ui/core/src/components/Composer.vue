@@ -1,8 +1,8 @@
 <template>
 	<div
 		ref="dock"
-		class="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-5 pb-3.5 max-md:bg-surface-base"
-		:class="flow.options.promptRail !== false ? 'md:px-10' : ''"
+		class="pointer-events-none absolute inset-x-0 bottom-0 z-10 max-md:bg-surface-base"
+		:class="[rounded ? 'px-3 pb-2.5' : 'px-5 pb-3.5', flow.options.promptRail !== false ? 'md:px-10' : '']"
 		:style="lift ? { bottom: `${lift}px` } : null"
 	>
 		<!-- the box floats over the thread; a narrow frame's strip around it hides the thread under it -->
@@ -106,7 +106,8 @@
 						:aria-label="__('Change the queued message')"
 						@keydown.enter.exact.prevent="saveQueued(item)"
 						@keydown.esc.stop.prevent="editing = null"
-						@blur="saveQueued(item)"
+						@focus="hadFocus = false"
+						@blur="saveQueued(item, giveFocusBack)"
 					/>
 					<!-- one line: a press shows the rest of words that are cut, the next one changes a queued row's -->
 					<button
@@ -158,12 +159,13 @@
 			<!-- a fieldset: disabling it disables every control inside, a host's pickers included -->
 			<fieldset
 				:disabled="disabled"
-				class="flow-composer-surface relative flex min-w-0 rounded-6 border border-outline-gray-2 focus-within:border-outline-gray-3 dark:border-transparent dark:focus-within:border-transparent"
-				:class="oneLine ? 'items-center gap-1 px-2 py-1.5' : tall ? 'flex-col gap-4 p-2.5' : 'flex-col gap-2 p-2'"
+				class="flow-composer-surface relative flex min-w-0 border border-outline-gray-2 focus-within:border-outline-gray-3 dark:border-transparent dark:focus-within:border-transparent"
+				:class="rounded ? 'flow-round-box flex-wrap items-end gap-1 rounded-[24px] p-1' : oneLine ? 'rounded-6 items-center gap-1 px-2 py-1.5' : tall ? 'rounded-6 flex-col gap-4 p-2.5' : 'rounded-6 flex-col gap-2 p-2'"
 			>
 				<div
 					v-if="fileDragging"
-					class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center gap-2 rounded-6 border border-dashed border-outline-gray-4 bg-surface-gray-1 text-base-medium text-ink-gray-7"
+					class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center gap-2 border border-dashed border-outline-gray-4 bg-surface-gray-1 text-base-medium text-ink-gray-7"
+					:class="rounded ? 'rounded-[24px]' : 'rounded-6'"
 				>
 					<span class="lucide-paperclip size-4" aria-hidden="true" />
 					{{ __("Drop files to attach") }}
@@ -180,18 +182,19 @@
 					<span class="min-w-0 flex-1 text-base-medium leading-4 text-ink-gray-9">{{ __("Choose a project folder to start") }}</span>
 					<span class="flex-none text-base-medium text-ink-gray-6">{{ __("Browse…") }}</span>
 				</button>
-				<div v-if="imageTiles.length" class="flex flex-wrap gap-1.5 px-1 pt-0.5">
+				<div v-if="imageTiles.length" class="flex flex-wrap gap-1.5" :class="rounded ? 'px-1.5 pt-1.5' : 'px-1 pt-0.5'">
 					<figure
 						v-for="{ item, i } in imageTiles"
 						:key="item.key"
 						class="group/attachment relative h-[72px] w-[72px] flex-none overflow-hidden rounded-6 border border-outline-gray-2 bg-surface-base shadow-sm"
 						:title="item.name"
 					>
-						<button class="block h-full w-full cursor-zoom-in" :aria-label="__('View {0}', [item.name])" @click="viewer = item">
+						<button class="block h-full w-full cursor-zoom-in" :aria-label="__('View {0}', [item.name])" @click="view(item)">
 							<img :src="item.previewUrl" :alt="item.name" class="h-full w-full object-cover" />
 						</button>
 						<button
 							class="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full border border-outline-gray-2 bg-surface-base/90 text-ink-gray-6 opacity-90 backdrop-blur-sm transition hover:bg-surface-gray-2 hover:text-ink-gray-9 group-hover/attachment:opacity-100"
+							:class="rounded && 'after:absolute after:-inset-2'"
 							:title="__('Remove attachment')"
 							:aria-label="__('Remove {0}', [item.name])"
 							:disabled="locked"
@@ -207,7 +210,7 @@
 						</span>
 					</figure>
 				</div>
-				<div v-if="codeRefs.length || quotes.length || fileChips.length" class="flex flex-wrap items-center gap-1.5 px-1 pt-0.5">
+				<div v-if="codeRefs.length || quotes.length || fileChips.length" class="flex flex-wrap items-center gap-1.5" :class="rounded ? 'px-1.5 pt-1.5' : 'px-1 pt-0.5'">
 					<span
 						v-for="(ref, i) in codeRefs"
 						:key="`${ref.path}:${ref.start}-${ref.end}`"
@@ -216,14 +219,14 @@
 					>
 						<span :class="chipIconClass"><span class="lucide-code size-3.5" aria-hidden="true" /></span>
 						<span class="min-w-0 truncate text-base-medium text-ink-gray-8">{{ codeRefLabel(ref) }}</span>
-						<button :class="chipRemoveClass" :title="__('Remove reference')" :disabled="locked" @click="flow.removeCodeRef(i)">
+						<button :class="chipRemoveClass" :title="__('Remove reference')" :disabled="locked" @click="(flow.removeCodeRef(i), giveRoundFocusBack())">
 							<span class="lucide-x size-3" aria-hidden="true" />
 						</button>
 					</span>
 					<span v-for="(quote, i) in quotes" :key="`quote:${i}`" :class="chipClass" :title="quote">
 						<span :class="chipIconClass"><span class="lucide-align-left size-3.5" aria-hidden="true" /></span>
 						<span class="min-w-0 truncate text-base-medium text-ink-gray-8">{{ quoteLabel(quote) }}</span>
-						<button :class="chipRemoveClass" :title="__('Remove quote')" :disabled="locked" @click="flow.removeQuote(i)">
+						<button :class="chipRemoveClass" :title="__('Remove quote')" :disabled="locked" @click="(flow.removeQuote(i), giveRoundFocusBack())">
 							<span class="lucide-x size-3" aria-hidden="true" />
 						</button>
 					</span>
@@ -253,17 +256,18 @@
 						</button>
 					</span>
 				</div>
-				<div v-for="item in attachments.filter((item) => item.error)" :key="item.key" class="px-1 text-base text-ink-red-6">
+				<div v-for="item in attachments.filter((item) => item.error)" :key="item.key" class="text-base text-ink-red-6" :class="rounded ? 'px-3 pt-1' : 'px-1'">
 					{{ __("Could not prepare {0}: {1}", [item.name, item.error]) }}
 					<button class="underline" :disabled="locked" :aria-label="__('Retry {0}', [item.name])" @click="prepareAttachment(item)">{{ __("Retry") }}</button>
 				</div>
 				<!-- the chat's text size in a narrow frame. It rises over an open list's click-catcher, so
 				     clicking back into it keeps the list. -->
-				<div class="flow-draft relative" :class="[listOpen ? 'z-20' : '', oneLine && 'order-1 min-w-0 flex-1']">
+				<div class="flow-draft relative" :class="[listOpen ? 'z-20' : '', inRow && 'order-1 min-w-0 flex-1', rounded && '-ml-1.5 py-[7px]']">
 					<div
 						v-if="skillParts"
 						aria-hidden="true"
-						class="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-1.5 pt-1 text-md leading-relaxed text-transparent max-sm:text-[length:var(--flow-chat-text,15px)]"
+						class="pointer-events-none absolute overflow-hidden whitespace-pre-wrap break-words px-1.5 text-md leading-relaxed text-transparent max-sm:text-[length:var(--flow-chat-text,15px)]"
+						:class="rounded ? 'inset-x-0 inset-y-[7px]' : 'inset-0 pt-1'"
 					>
 						<div :style="{ transform: `translateY(-${textScrollTop}px)` }">
 							<span v-for="(part, i) in skillParts" :key="i" :class="part.skill ? 'text-ink-blue-6' : 'text-ink-gray-9'">{{ part.text }}</span>
@@ -277,7 +281,7 @@
 						v-model="text"
 						:disabled="disabled || locked"
 						:placeholder="placeholder"
-						:one-line="oneLine"
+						:one-line="inRow"
 						:tall="tall"
 						@keydown.capture="handleEditorEvent($event, onKey)"
 						@paste.capture="handleEditorEvent($event, onPaste)"
@@ -293,7 +297,7 @@
 						:placeholder="placeholder"
 						style="caret-color: var(--ink-gray-9)"
 						class="relative max-h-40 w-full resize-none border-0 bg-transparent px-1.5 text-md leading-relaxed outline-none placeholder:text-ink-gray-4 focus:ring-0 max-sm:text-[length:var(--flow-chat-text,15px)] dark:placeholder:text-ink-gray-6"
-						:class="[skillParts ? 'text-transparent' : 'text-ink-gray-9', oneLine ? 'block py-0' : tall ? 'min-h-[50px] py-1' : 'min-h-[62px] pt-1']"
+						:class="[skillParts ? 'text-transparent' : 'text-ink-gray-9', rounded ? 'block py-0 placeholder:truncate' : inRow ? 'block py-0' : tall ? 'min-h-[50px] py-1' : 'min-h-[62px] pt-1']"
 						@keydown="onKey"
 						@paste="onPaste"
 						@scroll="textScrollTop = $event.currentTarget.scrollTop"
@@ -311,35 +315,41 @@
 					class="hidden"
 					@change="onFilesPicked"
 				/>
-				<div v-if="visionWarning" class="px-1 text-base text-ink-amber-6">
+				<!-- the host's "+" page is gone by the time the camera or the photos answer, so these stand here -->
+				<template v-if="rounded">
+					<input ref="cameraInput" type="file" accept="image/*" capture="environment" class="hidden" @change="onFilesPicked" />
+					<input ref="photosInput" type="file" multiple :accept="IMAGE_ACCEPT" class="hidden" @change="onFilesPicked" />
+				</template>
+				<div v-if="visionWarning" class="text-base text-ink-amber-6" :class="rounded ? 'px-3 pt-1' : 'px-1'">
 					{{ __("The selected model cannot view images. Switch to a vision-capable model before sending.") }}
 				</div>
 				<!-- a host with more to say than the store's line fills this; empty, it keeps the line -->
 				<slot name="model-warning">
-					<div v-if="modelWarning" class="px-1 text-base text-ink-gray-5">{{ modelWarning }}</div>
+					<div v-if="modelWarning" class="text-base text-ink-gray-5" :class="rounded ? 'px-3 pt-1' : 'px-1'">{{ modelWarning }}</div>
 				</slot>
 				<!-- a tooltip opens on hover or keyboard focus, not when a closed menu hands focus back -->
 				<TooltipProvider :delay-duration="500" ignore-non-keyboard-focus>
 					<!-- empty, the row lends the box its middle: the + left, the rest after the text -->
-					<div :class="oneLine ? 'flow-one-line contents' : 'flex min-w-0 items-center gap-1'">
+					<div :class="inRow ? 'flow-one-line contents' : 'flex min-w-0 items-center gap-1'">
 						<!-- attach files; with a host's lists (`plusLists`), a menu: attach, then a row a list,
 						     whose list opens beside it on hover (in its place in a narrow frame) -->
 						<span class="relative flex-none">
-							<Tooltip :text="plusMenu ? '' : plusRows.length ? __('Add') : attachLabel">
+							<Tooltip :text="plusMenu ? '' : opensMenu() ? __('Add') : attachLabel">
 								<button
 									ref="plusButton"
-									class="grid flex-none place-items-center rounded-5 text-ink-gray-6 hover:bg-surface-gray-2 hover:text-ink-gray-9 dark:text-ink-gray-8"
-									:class="[plusMenu && 'bg-surface-gray-2', tall ? 'h-8 w-8' : 'h-7 w-7']"
-									:aria-label="plusRows.length ? __('Add') : attachLabel"
-									:aria-expanded="plusRows.length ? plusMenu : undefined"
+									class="grid flex-none place-items-center text-ink-gray-6 hover:bg-surface-gray-2 hover:text-ink-gray-9 dark:text-ink-gray-8"
+									:class="[plusMenu && 'bg-surface-gray-2', buttonSize]"
+									:aria-label="opensMenu() ? __('Add') : attachLabel"
+									:aria-expanded="opensMenu() ? plusMenu : undefined"
 									:disabled="locked"
-									@click="plusRows.length ? (plusMenu ? closePlusMenu() : (plusMenu = true)) : openFilePicker()"
+									@mousedown="rounded && $event.preventDefault()"
+									@click="opensMenu() ? (plusMenu ? closePlusMenu() : (plusMenu = true)) : openFilePicker()"
 								>
-									<span class="size-4" :class="plusRows.length ? 'lucide-plus' : 'lucide-paperclip'" aria-hidden="true" />
+									<span :class="[rounded ? 'size-5' : 'size-4', opensMenu() ? 'lucide-plus' : 'lucide-paperclip']" aria-hidden="true" />
 								</button>
 							</Tooltip>
 							<PalettePanel
-								v-if="plusMenu && !(plusSub && layout.narrow)"
+								v-if="plusMenu && !hostPlus() && !(plusSub && layout.narrow)"
 								:title="__('Add')"
 								dropdown
 								align="left"
@@ -380,7 +390,9 @@
 						</span>
 						<!-- a host's own buttons beside the +, such as a new chat's pickers; `starting` until the
 						     first message goes out, `tall` while the box is roomier -->
-						<slot name="tools" :starting="starting" :tall="tall" :insert="insertFromMenu" />
+						<div :class="hostRow">
+							<slot name="tools" :starting="starting" :tall="tall" :insert="insertFromMenu" />
+						</div>
 						<span v-if="modeAtModel" :class="spacerClass" />
 
 						<!-- approval mode, its icon and name; its list hangs from it. A narrow frame shows the
@@ -389,11 +401,10 @@
 							<Tooltip :text="modeMenu ? '' : layout.narrow ? __('Approval mode: {0}', [modeLabel]) : __('Approval mode')">
 								<button
 									ref="modeButton"
-									class="flex items-center gap-1.5 whitespace-nowrap rounded-5 text-base text-ink-gray-7 hover:bg-surface-gray-2 dark:text-ink-gray-8"
+									class="flex items-center gap-1.5 whitespace-nowrap text-base text-ink-gray-7 hover:bg-surface-gray-2 dark:text-ink-gray-8"
 									:class="[
 										modeMenu ? 'bg-surface-gray-2' : '',
-										tall ? 'h-8' : 'h-7',
-										layout.narrow ? `${tall ? 'w-8' : 'w-7'} justify-center` : 'px-2',
+										layout.narrow ? `${buttonSize} justify-center` : `${tall ? 'h-8' : 'h-7'} rounded-5 px-2`,
 									]"
 									:aria-label="__('Approval mode: {0}', [modeLabel])"
 									:aria-expanded="modeMenu"
@@ -447,16 +458,21 @@
 
 						<span v-if="!modeAtModel" :class="spacerClass" />
 
-						<!-- the pickers, by the send button; a host adds its own around the model button -->
-						<slot name="toolbar" :open-palette="openPalette">
-							<ModelButton :providers="has('providers')" :thinking="has('thinking')" :tall="tall" @open="openPalette" />
-						</slot>
+						<!-- the pickers, by the send button; a host adds its own around the model button. A round box
+						     leaves them to the host's "+" -->
+						<div v-if="!hostPlus()" :class="hostRow">
+							<slot name="toolbar" :open-palette="openPalette">
+								<ModelButton :providers="has('providers')" :thinking="has('thinking')" :tall="tall" @open="openPalette" />
+							</slot>
+						</div>
 
 						<!-- Queue or Steer, by a right click or a long press while the button says Queue. The menu hangs
 						     on a mark over the button, which takes no press of its own -->
 						<span
+							v-if="!rounded || submitting || stops || canSend"
 							ref="anchor"
-							class="relative ml-1 flex flex-none select-none [-webkit-touch-callout:none]"
+							class="relative flex flex-none select-none [-webkit-touch-callout:none]"
+							:class="!rounded && 'ml-1'"
 							@pointerdown="pressStart"
 							@pointermove="pressMove"
 							@pointerup="pressEnd"
@@ -478,9 +494,9 @@
 									</span>
 								</template>
 								<button
-									class="grid flex-none place-items-center rounded-5"
+									class="grid flex-none place-items-center"
 									:class="[
-										tall ? 'h-8 w-8' : 'h-7 w-7',
+										buttonSize,
 										stops || canSend || submitting
 											? 'bg-surface-gray-10 text-ink-base hover:opacity-90'
 											: 'pointer-events-none bg-surface-gray-3 text-ink-gray-4',
@@ -491,10 +507,10 @@
 									@click="pressSend"
 									@keydown.enter="ignoreHeld"
 								>
-									<span v-if="submitting" class="lucide-loader-circle size-4 animate-spin" aria-hidden="true" />
+									<span v-if="submitting" class="lucide-loader-circle animate-spin" :class="iconSize" aria-hidden="true" />
 									<span v-else-if="stops" class="h-[11px] w-[11px] rounded-[2px] bg-current" />
-									<span v-else-if="queues" class="lucide-list-plus size-4" aria-hidden="true" />
-									<span v-else class="lucide-arrow-up size-4" aria-hidden="true" />
+									<span v-else-if="queues" class="lucide-list-plus" :class="iconSize" aria-hidden="true" />
+									<span v-else class="lucide-arrow-up" :class="iconSize" aria-hidden="true" />
 								</button>
 							</Tooltip>
 						</span>
@@ -505,7 +521,8 @@
 			     its lists opening below it while the box sits mid-page -->
 			<div
 				v-if="startCwd"
-				class="flow-start-surface mx-3.5 flex min-w-0 items-center gap-3 rounded-b-6 p-1.5 text-base text-ink-gray-7 dark:text-ink-gray-8"
+				class="flow-start-surface flex min-w-0 items-center gap-3 rounded-b-6 p-1.5 text-base text-ink-gray-7 dark:text-ink-gray-8"
+				:class="rounded ? 'mx-6' : 'mx-3.5'"
 			>
 				<button
 					class="flex h-6 min-w-0 items-center gap-1.5 rounded-5 px-2 hover:text-ink-gray-9"
@@ -520,13 +537,25 @@
 			</div>
 			<!-- a host's line under the box, such as a new chat's note -->
 			<slot name="below" :starting="starting" />
+			<!-- what the "+" of a round box opens, for the host to draw -->
+			<slot
+				v-if="rounded"
+				name="plus"
+				:open="plusMenu"
+				:close="() => closePlusMenu(false)"
+				:camera="() => cameraInput?.click()"
+				:photos="() => photosInput?.click()"
+				:files="openFilePicker"
+				:insert="insertFromMenu"
+				:open-palette="(view) => (closePlusMenu(false), openPalette(view))"
+			/>
 			<ImageViewer v-if="viewer" :src="viewer.previewUrl" :alt="viewer.name" @close="viewer = null" />
 		</div>
 	</div>
 </template>
 
 <script setup>
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from "vue"
 import { Dropdown, KeyboardShortcut, Tooltip } from "frappe-ui"
 import { TooltipProvider } from "reka-ui"
 
@@ -572,7 +601,12 @@ const props = defineProps({
 	// on a page with one conversation: the name under which this browser keeps the words and the quotes
 	// that were not sent, so that a reload loses neither
 	keepAs: { type: String, default: null },
+	// in a narrow frame, one round line that grows with the words; with a `plus` slot its "+" is the host's
+	// and the `toolbar` leaves the box
+	round: { type: Boolean, default: false },
 })
+const slots = useSlots()
+const rounded = computed(() => props.round && layout.narrow)
 
 const flow = inject("flow")
 const lift = inject("composerLift", ref(0))
@@ -596,6 +630,8 @@ const text = ref("")
 const ComposerInput = inject("flowComposerInput", null)
 const box = ref(null)
 const fileInput = ref(null)
+const cameraInput = ref(null)
+const photosInput = ref(null)
 const attachments = ref([])
 const viewer = ref(null)
 const submitting = ref(false)
@@ -709,11 +745,19 @@ function openFilePicker() {
 	fileInput.value?.click()
 }
 
+// a host with a viewer of its own gets all the pictures here, and which one was pressed; its `false` leaves it to Flow's
+function view(item) {
+	const shown = imageTiles.value.map((tile) => tile.item)
+	const pictures = shown.map(({ previewUrl, name }) => ({ src: previewUrl, name }))
+	const { openPictures } = flow.options
+	if (!openPictures || openPictures(pictures, shown.indexOf(item)) === false) viewer.value = item
+}
+
 function onFilesPicked(event) {
 	addLocalFiles([...event.target.files])
 	event.target.value = ""
 	// the file dialog moved focus off the textarea; typing should resume immediately
-	nextTick(() => box.value?.focus())
+	nextTick(giveFocusBack)
 }
 
 function handleEditorEvent(event, handle) {
@@ -741,7 +785,7 @@ function removeAttachment(index) {
 	const [removed] = attachments.value.splice(index, 1)
 	revokePreview(removed)
 	discardAttachment(removed)
-	nextTick(() => box.value?.focus())
+	nextTick(giveFocusBack)
 }
 
 // plain DOM selectionStart reads aren't reactive on their own (arrow keys, clicks) —
@@ -818,9 +862,9 @@ function closePalettes() {
 	const searched = subPage.value && subSearch.value
 	paletteView.value = null
 	subSearch.value = false
-	if (searched) prefill("")
+	if (searched) prefill("", giveFocusBack)
 	else if (slash.value) slashDismissed.value = true
-	nextTick(() => box.value?.focus())
+	nextTick(giveFocusBack)
 }
 
 function openCommands() {
@@ -830,10 +874,10 @@ function openCommands() {
 		subSearch.value = false
 		paletteView.value = null
 		slashDismissed.value = false
-		prefill("/")
+		prefill("/", giveFocusBack)
 	} else paletteView.value = "commands"
 	if (skillsEnabled.value) void flow.loadSkills?.()
-	nextTick(() => box.value?.focus())
+	nextTick(giveFocusBack)
 }
 
 // typing a normal message dismisses a commands page left open by back-navigation
@@ -869,6 +913,33 @@ const autofocus = inject("flowAutofocus", ref(true))
 onMounted(() => {
 	if (autofocus.value) box.value?.focus()
 })
+const focusBox = () => box.value?.focus()
+// On a phone the focus raises the keyboard. So in a round box what does not begin typing gives it back only
+// where the box had it before the press, or where a key pressed the button: no touch keyboard is in use then.
+// What a press opened, or a send that locks the box, took it from there
+let hadFocus = autofocus.value
+function boxHasFocus() {
+	const el = box.value?.$el ?? box.value
+	return !!el?.contains(el.getRootNode().activeElement)
+}
+const giveFocusBack = () => (!rounded.value || hadFocus) && focusBox()
+// after a press that takes its own button away, which outside a round box leaves the focus alone
+const giveRoundFocusBack = () => rounded.value && nextTick(giveFocusBack)
+function noteFocus(e) {
+	if (plusMenu.value || choosing.value) return
+	const path = e.composedPath()
+	const key = e.type === "keydown"
+	const inside = path.includes(dock.value)
+	const onButton = key && inside && !!path[0].closest?.("button")
+	if (locked.value && !onButton && (key || inside)) return
+	hadFocus = onButton || boxHasFocus()
+}
+onMounted(() => {
+	for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, noteFocus, true)
+})
+onBeforeUnmount(() => {
+	for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, noteFocus, true)
+})
 onBeforeUnmount(() => clearAttachments(!locked.value))
 watch(
 	() => flow.state.sessionId,
@@ -893,6 +964,10 @@ const plusSub = ref(null)
 const plusButton = ref(null)
 const modeAtModel = computed(() => props.newChatModeRight && starting.value)
 const plusRows = computed(() => props.plusLists.filter((row) => !row.startedOnly || !starting.value))
+// not computed: slots are not reactive, a render or a press reads them as they are
+const hostPlus = () => rounded.value && !!slots.plus
+const opensMenu = () => hostPlus() || plusRows.value.length > 0
+watch(rounded, () => closePlusMenu(false))
 const attachLabel = computed(() => (props.imagesOnly ? __("Attach images") : __("Attach files")))
 
 function closePlusMenu(refocus = true) {
@@ -916,10 +991,10 @@ function insertFromMenu(word) {
 function openPalette(view) {
 	paletteView.value = view
 	if (!text.value || text.value === "/") {
-		prefill("/")
+		prefill("/", giveFocusBack)
 		subSearch.value = true
 	}
-	nextTick(() => box.value?.focus())
+	nextTick(giveFocusBack)
 }
 
 async function chooseFolder() {
@@ -994,11 +1069,20 @@ const card = ref(null)
 watch(
 	() => approval.value?.call.id,
 	() => {
-		if (card.value?.$el.contains(document.activeElement)) nextTick(() => box.value?.focus())
+		if (card.value?.$el.contains(document.activeElement)) nextTick(giveFocusBack)
 	},
 )
 const codeRefs = computed(() => flow.state.codeRefs)
 const quotes = computed(() => flow.state.quotes)
+
+// code and quotes that come back to the box, not picked just now
+let returning = false
+function comesBack(refs, quoted) {
+	returning = true
+	for (const ref of refs) flow.addCodeRef(ref.path, ref.start, ref.end)
+	for (const quote of quoted) flow.addQuote(quote)
+	nextTick(() => (returning = false))
+}
 
 if (props.keepAs) {
 	let kept = null
@@ -1008,7 +1092,7 @@ if (props.keepAs) {
 	text.value = kept?.text ?? ""
 	// a conversation that opens clears what was quoted in the one before it
 	const bringBack = () => {
-		for (const quote of kept?.quotes ?? []) flow.addQuote(quote)
+		comesBack([], kept?.quotes ?? [])
 		kept = null
 	}
 	if (flow.state.sessionId) bringBack()
@@ -1024,14 +1108,14 @@ if (props.keepAs) {
 // a quote is there to be answered
 watch(
 	() => quotes.value.length,
-	(count, before) => count > before && nextTick(() => box.value?.focus()),
+	(count, before) => count > before && nextTick(returning ? giveFocusBack : focusBox),
 )
 const quoteLabel = (quote) => quote.replace(/\s+/g, " ").slice(0, 120)
 // "Add to chat" hands off to typing: pull focus as soon as a ref or quote arrives
 watch(
 	() => codeRefs.value.length + quotes.value.length,
 	(count, prev) => {
-		if (count > (prev ?? 0)) nextTick(() => box.value?.focus())
+		if (count > (prev ?? 0)) nextTick(returning ? giveFocusBack : focusBox)
 	},
 )
 const refToken = (ref) => `@${ref.rel}:${ref.start}${ref.end !== ref.start ? `-${ref.end}` : ""}`
@@ -1042,14 +1126,23 @@ const imageTiles = computed(() => staged(isImageTile))
 const fileChips = computed(() => staged((item) => !isImageTile(item)))
 const chipClass = "flex h-8 max-w-[260px] items-center gap-2 rounded-6 border border-outline-gray-2 bg-surface-base pl-1 pr-1"
 const chipIconClass = "grid h-6 w-6 flex-none place-items-center rounded-5 bg-surface-gray-1 text-ink-gray-6"
-const chipRemoveClass =
-	"grid h-5 w-5 flex-none place-items-center rounded-5 text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-8"
+const chipRemoveClass = computed(
+	() =>
+		`grid h-5 w-5 flex-none place-items-center rounded-5 text-ink-gray-5 hover:bg-surface-gray-3 hover:text-ink-gray-8 ${rounded.value ? "relative after:absolute after:-inset-1.5" : ""}`,
+)
 // an existing session's cwd is frozen in its config; only new chats need one picked
 const needsCwd = computed(() => flow.options.requireCwd && !flow.state.sessionId && !flow.state.prefs.cwd)
 // a new chat, until its first message goes out, and its folder
 const starting = computed(() => !flow.state.sessionId && !flow.state.conversation.sending.length)
 // roomier while it sits mid-page; at the foot (a panel, a phone) it keeps one size, before and after
-const tall = computed(() => starting.value && !!lift.value)
+const tall = computed(() => !rounded.value && starting.value && !!lift.value)
+const buttonSize = computed(() =>
+	// 44px to a finger, 40 to the eye
+	rounded.value ? "relative size-10 rounded-full after:absolute after:-inset-0.5" : tall.value ? "h-8 w-8 rounded-5" : "h-7 w-7 rounded-5",
+)
+// what a host puts in the row stands in the middle of a round box's 40px, whatever its height
+const hostRow = computed(() => (rounded.value ? "flex h-10 min-w-0 items-center gap-1 empty:hidden" : "contents"))
+const iconSize = computed(() => (rounded.value ? "size-5" : "size-4"))
 // empty or of one line, the box is one line: the draft sits in the button row; more gives the text its own
 const grown = ref(false)
 const oneLine = computed(
@@ -1063,8 +1156,10 @@ const oneLine = computed(
 		!visionWarning.value &&
 		!modelWarning.value,
 )
+// the draft sits between the buttons: always in a round box, which puts files and quotes in rows above
+const inRow = computed(() => rounded.value || oneLine.value)
 // the row's gaps keep to their width there, so the draft takes the room
-const spacerClass = computed(() => (oneLine.value ? "w-1 flex-none" : "min-w-2 flex-1"))
+const spacerClass = computed(() => (rounded.value ? "hidden" : oneLine.value ? "w-1 flex-none" : "min-w-2 flex-1"))
 const startCwd = computed(() => {
 	const cwd = flow.state.prefs?.cwd
 	return cwd && cwd !== "." && starting.value ? cwd : null
@@ -1094,6 +1189,7 @@ async function stopTurn() {
 	await flow.abort()
 	await nextTick() // what it hands back is in the box by now
 	stopPressed = false
+	giveRoundFocusBack()
 }
 const does = computed(() => (stops.value ? "stop" : !canSend.value ? "" : queues.value ? "queue" : "send"))
 watch(does, (now) => {
@@ -1116,9 +1212,9 @@ watch(choosable, (now) => !now && (choosing.value = false))
 const anchor = ref(null)
 let refocus = false
 watch(choosing, (now) => {
-	if (!now) return void (refocus && nextTick(() => box.value?.focus()))
+	if (!now) return void (refocus && nextTick(focusBox))
 	const active = anchor.value.getRootNode().activeElement // the document's is only a shadow's host
-	refocus = !!anchor.value.closest("fieldset").contains(active)
+	refocus = rounded.value ? hadFocus : !!anchor.value.closest("fieldset").contains(active)
 })
 
 const MENU_GAP_PX = 4
@@ -1227,7 +1323,7 @@ const visionWarning = computed(
 )
 const modelWarning = computed(() => flow.modelWarning?.())
 // its textarea's floor changes with it: fit the box again
-watch([tall, oneLine], () => nextTick(autosize))
+watch([tall, inRow], () => nextTick(autosize))
 
 // slash palette: the "/word" being typed anywhere, or a sub-page navigated back
 // to the commands root. A space ("/cwd ") ends the word — the menu closes so
@@ -1325,7 +1421,7 @@ function pick(command) {
 	const alone = !!slash.value && !text.value.slice(0, start).trim() && !text.value.slice(end).trim()
 	subSearch.value = !!command.stacked && alone
 	if (!command.stacked) paletteView.value = null
-	if (subSearch.value) prefill("/")
+	if (subSearch.value) prefill("/", giveFocusBack)
 	else if (slash.value) replaceSlash("")
 	if (command.stacked) return command.run()
 	// after the box takes the focus back, so a command that opens a dialog keeps it there
@@ -1349,8 +1445,8 @@ function replaceSlash(value) {
 	text.value = head + text.value.slice(end).replace(/^ /, "")
 	caretPos.value = head.length
 	nextTick(() => {
-		box.value?.focus()
-		box.value?.setSelectionRange(head.length, head.length)
+		value ? focusBox() : giveFocusBack()
+		if (!rounded.value || boxHasFocus()) box.value?.setSelectionRange(head.length, head.length)
 	})
 }
 
@@ -1373,7 +1469,7 @@ async function submit(mode) {
 		const command = enabledCommands.value.find((c) => c.name === name)
 		if (command) {
 			text.value = ""
-			box.value?.focus() // before it runs, so a command that opens a dialog keeps the focus there
+			giveFocusBack() // before it runs, so a command that opens a dialog keeps the focus there
 			command.run(rest.join(" ").trim())
 			return
 		}
@@ -1413,8 +1509,7 @@ async function submit(mode) {
 		} else {
 			text.value = text.value ? `${draftText}\n\n${text.value}` : draftText // ahead of anything typed meanwhile
 			attachments.value = [...selectedAttachments, ...attachments.value]
-			for (const ref of selectedCodeRefs) flow.addCodeRef(ref.path, ref.start, ref.end)
-			for (const quote of selectedQuotes) flow.addQuote(quote)
+			comesBack(selectedCodeRefs, selectedQuotes)
 		}
 	} finally {
 		if (mine === submissions) submitting.value = false
@@ -1426,7 +1521,7 @@ function unlock() {
 	if (!locked.value) return
 	locked.value = false
 	// re-enabling the disabled textarea does not restore focus on its own
-	nextTick(() => box.value?.focus())
+	nextTick(giveFocusBack)
 }
 
 // rewinds prefill via the store's draft channel (also fed by per-bubble rewind)
@@ -1448,8 +1543,7 @@ watch(
 			flow.clearCodeRefs()
 			flow.clearQuotes()
 		}
-		for (const ref of refs) flow.addCodeRef(ref.path, ref.start, ref.end)
-		for (const quote of quoted) flow.addQuote(quote)
+		comesBack(refs, quoted)
 		if (!draft.keep) clearAttachments()
 		const restored = (typeof draft === "string" ? [] : draft.attachments ?? []).map((item) => ({
 			...item,
@@ -1460,7 +1554,7 @@ watch(
 		const generation = previewGeneration
 		if (sessionId) void loadStoredPreviews(restored, sessionId, generation)
 		flow.setDraft(null)
-		nextTick(() => box.value?.focus())
+		nextTick(draft.keep ? giveFocusBack : focusBox) // a Stop's words come back unasked, a rewound message is there to be changed
 	},
 )
 
@@ -1513,22 +1607,22 @@ watch(
 		nextTick(() => box.value?.focus())
 	},
 )
-async function saveQueued(item) {
+async function saveQueued(item, focus = focusBox) {
 	if (editing.value !== item.key) return
 	editing.value = null
 	await flow.changeQueued(item, editText.value, !!ComposerInput)
-	box.value?.focus()
+	focus()
 }
 
 // the queue's buttons hand the cursor back to the box
 function steerQueued(item) {
 	flow.sendQueued(item)
-	box.value?.focus()
+	giveFocusBack()
 }
 
 function dropQueued(item) {
 	flow.removeQueued(item)
-	box.value?.focus()
+	giveFocusBack()
 }
 
 // the menu gives the keyboard back to its button, as the model button's does
@@ -1542,16 +1636,16 @@ function chooseMode(mode) {
 	flow.setMode(mode)
 }
 
-function prefill(value) {
+function prefill(value, focus = focusBox) {
 	text.value = value
 	caretPos.value = value.length
-	nextTick(() => box.value?.focus())
+	nextTick(focus)
 }
 
 function addFiles(files) {
 	addLocalFiles(files)
-	nextTick(() => box.value?.focus())
+	nextTick(giveFocusBack)
 }
 
-defineExpose({ text, prefill, addFiles, canAttach: () => !locked.value && !props.disabled })
+defineExpose({ text, prefill: (value) => prefill(value), addFiles, canAttach: () => !locked.value && !props.disabled })
 </script>

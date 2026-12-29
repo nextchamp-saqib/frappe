@@ -1469,3 +1469,58 @@ test("FlowChat runs the chat on a router of its own, which the app drives by `pa
 	// the app's own router stays where it was
 	assert.equal(router.currentRoute.value.fullPath, "/s/S1");
 });
+
+test("FlowChat hands the app's round box, its + and its picture viewer to the message box, and draws none of them unasked", async (t) => {
+	const FlowChat = await loadComponent("FlowChat.vue");
+	const { layout } = await loadModule("@flow/ui-core/layout.js");
+	const { createObjectURL } = URL;
+	URL.createObjectURL = (file) => `blob:${file.name}`;
+	t.after(() => (URL.createObjectURL = createObjectURL));
+	const asked = [];
+	const mount = async (props, slots) => {
+		const el = document.createElement("div");
+		document.body.append(el);
+		const app = createApp({ render: () => h(FlowChat, { path: "/", ...props }, slots) }).use(
+			router
+		);
+		app.mount(el);
+		t.after(() => {
+			app.unmount();
+			el.remove();
+		});
+		await until(() => el.querySelector("fieldset textarea"));
+		layout.narrow = true;
+		await nextTick();
+		return el;
+	};
+	t.after(() => (layout.narrow = false));
+
+	const plain = await mount();
+	assert.equal(plain.querySelector(".flow-round-box"), null);
+
+	const el = await mount(
+		{ roundBox: true, openPictures: (pictures, index) => asked.push([pictures, index]) },
+		{
+			plus: ({ open, files }) =>
+				h("button", { "data-test": "files", onClick: files }, String(open)),
+		}
+	);
+	assert.ok(el.querySelector(".flow-round-box"));
+	const files = el.querySelector("[data-test=files]");
+	assert.equal(files.textContent, "false");
+	el.querySelector("button[aria-label=Add]").click();
+	await nextTick();
+	assert.equal(files.textContent, "true");
+
+	const input = el.querySelector("input[type=file]");
+	let opened = 0;
+	input.addEventListener("click", () => opened++);
+	files.click();
+	assert.equal(opened, 1);
+	const picture = new dom.window.File(["pixels"], "desk.png", { type: "image/png" });
+	Object.defineProperty(input, "files", { value: [picture] });
+	input.dispatchEvent(new Event("change"));
+	await until(() => el.querySelector("img[alt='desk.png']"));
+	el.querySelector("img[alt='desk.png']").parentElement.click();
+	assert.deepEqual(asked, [[[{ src: "blob:desk.png", name: "desk.png" }], 0]]);
+});

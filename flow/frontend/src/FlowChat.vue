@@ -5,7 +5,7 @@
      skill to pick, no rewind, and a message sent during a run joins it. A message sent while it
      opens waits for it, and one that cannot be opened offers to try again. The page may draw things of
      its own in the thread (`things`, `thingView`), a line over the box (slot `note`),
-     what stands there while it opens (slot `opening`), and what stands by the send button (slot `toolbar`), and the thread itself, to lay it out on its own from `@flow/ui-core/thread.js` and
+     what stands there while it opens (slot `opening`), what stands by the send button (slot `toolbar`), what the "+" of a `round-box` opens (slot `plus`), and the thread itself, to lay it out on its own from `@flow/ui-core/thread.js` and
      `ThreadRows` (slot `thread`; it takes the place of `MessageList`, with the store, the box and the drops as they are). What is selected in the thread can be quoted.
      With `reading` the thread is laid out for reading, with `drawsThing` and `sourceHidden` to say what the
      page leaves out (see the store's options).
@@ -22,6 +22,7 @@
 		<template #note><slot name="note" /></template>
 		<template v-if="$slots.opening" #opening><slot name="opening" /></template>
 		<template v-if="$slots.toolbar" #toolbar><slot name="toolbar" /></template>
+		<template v-if="$slots.plus" #plus="scope"><slot name="plus" v-bind="scope" /></template>
 		<template v-if="$slots.thread" #thread><slot name="thread" /></template>
 	</App>
 </template>
@@ -69,6 +70,10 @@ const props = defineProps({
 	page: { type: Number, default: 0 },
 	// a time zone name ("Asia/Kolkata"): the times in the thread are read in it, in 24 hours, not in the browser's
 	timeZone: { type: String, default: null },
+	// in a narrow frame the box is one round line; see the Composer's `round`
+	roundBox: { type: Boolean, default: false },
+	// (pictures, index) => the page shows them in a viewer of its own; see the store's options
+	openPictures: { type: Function, default: null },
 });
 // source: the user opened the line of a message that came from the page's own work
 const emit = defineEmits(["navigate", "title", "actions", "source"]);
@@ -89,6 +94,8 @@ provide("flowThings", {
 	sourceHidden: props.sourceHidden,
 	timeZone: props.timeZone,
 	page: props.page,
+	roundBox: toRef(props, "roundBox"),
+	openPictures: props.openPictures,
 });
 
 const router = createRouter({ history: createMemoryHistory(), routes });

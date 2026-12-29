@@ -103,6 +103,7 @@
 					:modes="single ? [] : MODES"
 					:plus-lists="plusLists"
 					:keep-as="unsent"
+					:round="things?.roundBox.value"
 					new-chat-mode-right
 				>
 					<template #note>
@@ -119,6 +120,9 @@
 					</template>
 					<!-- a single chat has no model button of Flow's: the page may put its own by the send button -->
 					<template v-if="single" #toolbar><slot name="toolbar"><span /></slot></template>
+					<template v-if="$slots.plus" #plus="scope"
+						><slot name="plus" v-bind="scope"
+					/></template>
 					<template #below="{ starting }">
 						<p v-if="starting && !inPanel && !single" class="mt-2 px-3 text-center text-sm text-ink-gray-5">
 							{{ __("Flow is in beta and can make mistakes") }}
@@ -276,6 +280,7 @@ const store = createFlowStore(client, {
 	...(things?.queue ? { queue: things.queue, queued: things.queued, takenBack: things.takenBack, steers: false } : {}),
 	thingView: things?.view,
 	openSource: things?.openSource,
+	openPictures: things?.openPictures,
 	sourceLine: things?.sourceLine,
 	sourceOpens: things?.sourceOpens,
 	reading: things?.reading,

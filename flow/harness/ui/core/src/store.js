@@ -121,6 +121,10 @@ const COLOR_SCHEMES = ["system", "light", "dark"]
 //                  saying what they are and when; the source's own `line` when it answers nothing.
 //                  It also words the plain line of a source with no text, so a host can leave out
 //                  what the page around it says already
+//   openPictures   (pictures, index) => shows pictures in the host's own viewer, and Flow's stays shut: those of the
+//                  message (or of the box) in which one was pressed, as { src, name }, and which one. The addresses
+//                  are for <img>, and hold while that message is in the thread, or the picture in the box. Asked at
+//                  each press: `false` opens Flow's viewer after all
 //   sourceOpens    (source) => true where the host's `openSource` can open what a source with `text` is about: its
 //                  line then opens that, and a chevron beside it opens the words
 //   reading        compact rows, each with its own box. A host can pass arrange(items, { open, going, last, unseen, replaced, folded })

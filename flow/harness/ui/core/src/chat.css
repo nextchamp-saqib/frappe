@@ -590,8 +590,24 @@
 }
 
 /* the empty box's one row: after the +, the buttons follow the draft */
-.flow-one-line > * + * {
+.flow-one-line > * + *,
+.flow-one-line > .contents > * {
 	order: 2;
+}
+
+/* a round box: the draft between its buttons, everything else in rows of their own above. Its text is
+   16px, under which a phone zooms in on the field */
+.flow-round-box {
+	--flow-model-width: 96px; /* a long model name leaves room for the draft beside it */
+}
+.flow-round-box > * {
+	order: -1;
+	width: 100%;
+}
+.flow-round-box > .flow-draft {
+	order: 1;
+	width: auto;
+	--flow-chat-text: 16px;
 }
 
 /* the words a find landed on (`markWords` in thread.js) */

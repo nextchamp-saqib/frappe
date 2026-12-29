@@ -1,5 +1,5 @@
 <template>
-	<span class="relative min-w-0 max-w-[360px]">
+	<span class="relative min-w-0 max-w-[var(--flow-model-width,360px)]">
 		<!-- the row shrinks the wrapper; the button, sized to its text, must follow it. Its lists
 		     hang from it -->
 		<button
