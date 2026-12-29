@@ -188,6 +188,7 @@ class DaemonClient:
 		system_prompt: str | None = None,
 		claude_code: dict | None = None,
 		codex: dict | None = None,
+		cwd: str | None = None,
 	) -> dict:
 		body = {"title": title, "approval_mode": approval_mode}
 		if system_prompt is not None:
@@ -202,6 +203,8 @@ class DaemonClient:
 			body["client_tools"] = client_tools
 		if confirm_tools is not None:
 			body["confirm_tools"] = confirm_tools
+		if cwd is not None:
+			body["cwd"] = cwd
 		return self._call("PATCH", f"/sessions/{sid}/config", json=body)
 
 	def entries(

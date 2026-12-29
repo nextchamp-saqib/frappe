@@ -117,6 +117,12 @@ class TestDaemonClient(UnitTestCase):
 					"tools": ["grep"],
 				},
 			),
+			(
+				lambda: self.client.patch_config("s1", cwd="/work/b"),
+				"PATCH",
+				"/sessions/s1/config",
+				{"title": None, "approval_mode": None, "cwd": "/work/b"},
+			),
 			(lambda: self.client.entries("s1", since=3, path="all"), "GET", "/sessions/s1/entries", None),
 			(lambda: self.client.entries("s1", limit=20, before=9), "GET", "/sessions/s1/entries", None),
 			(lambda: self.client.find("s1", "words"), "GET", "/sessions/s1/find", None),

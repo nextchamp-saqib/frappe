@@ -291,6 +291,87 @@ def test_allowed_roots_fence_every_path(tmp_path, monkeypatch):
 	assert home.post("/sessions", json={"cwd": "~/repo/allowed/app"}).status_code == 400
 
 
+def test_a_new_cwd_is_held_to_the_fence_and_nothing_of_a_refused_patch_is_kept(tmp_path):
+	allowed = tmp_path / "allowed"
+	first, second = allowed / "a", allowed / "b"
+	(first / "skills").mkdir(parents=True)
+	(second / "deep").mkdir(parents=True)
+	(tmp_path / "skills").mkdir()
+	roots = {"allowed_roots": [str(allowed)]}
+	c = _client(tmp_path, **roots)
+	sid = c.post(
+		"/sessions", json={"model": "mock", "cwd": str(second / "deep"), "skill_paths": ["../../a/skills"]}
+	).json()["session_id"]
+	url = f"/sessions/{sid}/config"
+	c.post(f"/sessions/{sid}/run", params={"wait": "true"}, json={"message": "hi"})
+	before = c.get(f"/sessions/{sid}").json()["config"]
+
+	refused = c.patch(url, json={"cwd": str(tmp_path / "elsewhere"), "title": "Kept?"})
+	assert refused.status_code == 400
+	assert "not under an allowed root" in refused.json()["detail"]
+	# from there the relative skill path leaves the fence, and the session would not load again
+	assert c.patch(url, json={"cwd": str(allowed), "title": "Kept?"}).status_code == 400
+	for client in (c, _client(tmp_path, **roots)):
+		assert client.get(f"/sessions/{sid}").json()["config"] == before
+
+	c.get("/workspaces")  # makes the list, so that a chat's folder joins it
+	assert c.patch(url, json={"cwd": str(first / "deep")}).json()["config"]["cwd"] == str(first / "deep")
+	cold = _client(tmp_path, **roots)
+	(row,) = cold.get("/sessions").json()["sessions"]
+	assert (row["session_id"], row["cwd"], row["workspace"]) == (sid, *[str(first / "deep")] * 2)
+	assert cold.delete(f"/sessions/{sid}").status_code == 200
+	assert not list((tmp_path / "data" / "sessions").iterdir())
+
+
+@pytest.mark.parametrize("engine", ["flow", "claude-code", "codex"])
+@pytest.mark.parametrize("fenced", [False, True])
+def test_a_cwd_no_folder_can_have_is_refused_as_at_creation(tmp_path, engine, fenced):
+	c = _client(tmp_path, engines=None, allowed_roots=[str(tmp_path)] if fenced else [])
+	config = {"model": "mock", "engine": engine, "cwd": str(tmp_path)}
+	sid = c.post("/sessions", json=config).json()["session_id"]
+	before = c.get(f"/sessions/{sid}").json()["config"]
+	bad = str(tmp_path / "a\0b")
+	created = c.post("/sessions", json={**config, "cwd": bad})
+	patched = c.patch(f"/sessions/{sid}/config", json={"cwd": bad, "title": "Kept?"})
+	assert (patched.status_code, patched.json()) == (created.status_code, created.json())
+	assert patched.status_code == 400
+	for client in (c, _client(tmp_path, engines=None)):
+		assert client.get(f"/sessions/{sid}").json()["config"] == before
+
+
+async def test_the_cwd_stays_while_a_run_is_active_or_paused(tmp_path, monkeypatch):
+	(tmp_path / "a.txt").write_text("x")
+	model = _ResumeBlockingModel()
+	monkeypatch.setattr("flow_harness.agent.loop.get_model", lambda *args, **kwargs: model)
+	transport = httpx.ASGITransport(app=create_app(_store(tmp_path)))
+	async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+		config = {"cwd": str(tmp_path), "confirm_tools": ["read"], "approval_mode": "ask"}
+		sid = (await client.post("/sessions", json=config)).json()["session_id"]
+
+		async def refused(state):
+			answer = await client.patch(
+				f"/sessions/{sid}/config", json={"cwd": str(tmp_path / "b"), "title": "Kept?"}
+			)
+			assert answer.status_code == 409
+			assert answer.json()["detail"] == f"cannot change the cwd of a session that is {state}"
+			now = (await client.get(f"/sessions/{sid}")).json()["config"]
+			assert (now["cwd"], now["title"]) == (str(tmp_path), None)
+
+		run = {"params": {"wait": "true"}, "json": {"message": "read"}}
+		paused = (await client.post(f"/sessions/{sid}/run", **run)).json()
+		await refused("paused")
+		answers = {"approval_seq": paused["approval_seq"], "answers": {"c1": "Approve", "c2": "Approve"}}
+		going = asyncio.create_task(
+			client.post(f"/sessions/{sid}/resume", params={"wait": "true"}, json=answers)
+		)
+		await model.started.wait()
+		await refused("running")
+		model.release.set()
+		await going
+		changed = await client.patch(f"/sessions/{sid}/config", json={"cwd": str(tmp_path / "b")})
+		assert changed.json()["config"]["cwd"] == str(tmp_path / "b")
+
+
 def _append_log_rows(tmp_path, sid, rows):
 	"""Fabricate durable tool_result rows, chained onto the session's log tip."""
 	meta = next((tmp_path / "data" / "sessions").rglob(f"{sid}.meta.json"))

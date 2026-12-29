@@ -304,7 +304,6 @@ def test_patch_config_persists_every_field_or_none(tmp_path, monkeypatch):
 	assert c.patch(f"/sessions/{sid}/config", json={"client_tools": tools}).status_code == 400
 	# unknown fields and sessions are rejected
 	assert c.patch(f"/sessions/{sid}/config", json={"model": "x"}).status_code == 422
-	assert c.patch(f"/sessions/{sid}/config", json={"cwd": "/"}).status_code == 422
 	assert c.patch("/sessions/nope/config", json={"approval_mode": "auto_approve"}).status_code == 404
 
 

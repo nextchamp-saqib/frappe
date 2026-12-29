@@ -128,6 +128,7 @@ class ConfigPatchRequest(BaseModel):
 	system_prompt: str | None = None
 	claude_code: ClaudeCodeConfig | None = None
 	codex: CodexConfig | None = None
+	cwd: str | None = None
 
 
 class AttachmentCleanupRequest(BaseModel):
@@ -395,6 +396,12 @@ def create_sessions_router(
 			)
 		changes: dict[str, object] = {}
 		server_tools = None
+		if req.cwd is not None:
+			try:
+				store.check_cwd_change(session, req.cwd)
+			except ValueError as e:
+				raise HTTPException(status_code=400, detail=str(e)) from None
+			changes["cwd"] = req.cwd
 		if req.tools is not None:
 			candidate = session.config.model_copy(update={"tools": req.tools})
 			server_tools = store.resolve_tools(candidate)
@@ -429,6 +436,8 @@ def create_sessions_router(
 				setattr(session.config, field, value)
 			session.server_tools = previous_server_tools
 			raise HTTPException(status_code=500, detail="failed to persist config") from None
+		if req.cwd is not None:
+			store.workspaces.ensure(req.cwd)
 		return {"config": {**session.config.redacted(), "engine": session.engine}}
 
 	@router.post("/sessions/{sid}/model")

@@ -30,7 +30,7 @@ from flow_harness.session.config import SessionConfig
 from flow_harness.session.drain import draining
 from flow_harness.session.log import SessionLog
 from flow_harness.session.prompt import build_system_prompt
-from flow_harness.session.session import Session, SessionConflict
+from flow_harness.session.session import Session, SessionConflict, SessionState
 from flow_harness.session.skills import (
 	Skill,
 	SkillCatalog,
@@ -251,6 +251,16 @@ class SessionStore:
 		self._validate_skill_paths(config)
 		self._validate_tools(config)
 		self._validate_callback(config)
+
+	def check_cwd_change(self, session: Session, cwd: str) -> None:
+		"""Refuse a new cwd during a run or a pause, or one `create` would refuse. The session's
+		files stay in the directory named after its first cwd: they are found by id."""
+		if session.state is not SessionState.IDLE:
+			raise SessionConflict(f"cannot change the cwd of a session that is {session.state}")
+		canonical_path(cwd)  # raises for a path no folder can have
+		candidate = session.config.model_copy(update={"cwd": cwd})
+		self._validate_engine(candidate)
+		self._validate_skill_paths(candidate)  # relative ones resolve from the cwd
 
 	def _validate_engine(self, config: SessionConfig) -> None:
 		"""Flow's loop is held to the roots. Another engine reads and writes as this user whatever

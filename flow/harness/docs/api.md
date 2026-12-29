@@ -95,7 +95,7 @@ The server resolves credentials and prompt context itself; do not send API keys,
 | `GET /sessions/{sid}/extensions` | Returns loaded server extensions and diagnostics. |
 | `POST /extensions/reload` | Re-imports all extensions and returns the fresh info payload. |
 | `POST /skills` | Previews the skills a supplied `SessionConfig` would discover. |
-| `PATCH /sessions/{sid}/config` | Updates `approval_mode`, `tools`, `client_tools` together with `confirm_tools`, or `title`; any other field is refused. An approval change applies at the next tool gate, a tool change to later runs. |
+| `PATCH /sessions/{sid}/config` | Updates `approval_mode`, `tools`, `client_tools` together with `confirm_tools`, `title`, or `cwd`; an unknown field is refused. An approval change applies at the next tool gate, a tool change to later runs. A new `cwd` obeys the same limits as at creation and is refused with 409 while a run is active or paused; the skills found at creation stay. |
 | `POST /sessions/{sid}/model` | Sets `model`, optional `credential_id`, and optional `reasoning_effort`. With the inline-credentials policy on, also accepts `api_key`, `api_base` and `model_params`. |
 | `POST /sessions/{sid}/rewind` | Moves the active branch to `{"target_seq": N}`; `0` means an empty conversation. |
 | `POST /sessions/{sid}/compact` | Runs manual compaction; the optional body is `{"instructions": "..."}`. |

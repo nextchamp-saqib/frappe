@@ -262,6 +262,9 @@ class FakeDaemon:
 
 	def patch_config(self, sid, **fields):
 		self.calls.append(("patch_config", sid, fields))
+		if (self.running or self.paused) and fields.get("cwd") is not None:
+			state = "running" if self.running else "paused"
+			raise DaemonError(409, f"cannot change the cwd of a session that is {state}")
 		self.configs.setdefault(sid, {}).update(fields)
 		return {"config": self.configs[sid]}
 

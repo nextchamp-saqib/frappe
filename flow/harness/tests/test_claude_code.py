@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -159,6 +160,31 @@ async def test_the_next_message_resumes_the_session_and_so_does_one_after_a_rest
 	# Claude Code reports the cost of its whole session
 	assert entries[-2]["cost"] == 0.5
 	assert record(session, "user")[-1] == json.dumps([["say", "three"]])
+
+
+async def test_after_a_change_of_cwd_the_same_chat_goes_on_in_the_new_folder(make, tmp_path):
+	session = make()
+	await say(session, ["say", "one"])
+	old, new = Path(session.config.cwd), tmp_path / "other"
+	new.mkdir()
+	shutil.copy(old / "sessions.json", new)  # the real one finds its chats from any folder
+
+	store = SessionStore(str(tmp_path / "state"))
+	transport = httpx.ASGITransport(app=create_app(store))
+	async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+		answer = await client.patch(f"/sessions/{session.id}/config", json={"cwd": str(new)})
+	assert answer.json()["config"]["cwd"] == str(new)
+	await say(store.get(session.id), ["say", "two"])
+	reloaded = SessionStore(str(tmp_path / "state")).get(session.id)
+	await say(reloaded, ["say", "three"])
+
+	assert len(record(session, "args")) == 1  # nothing more ran in the old folder
+	second, third = record(reloaded, "args")
+	(chat,) = json.loads((old / "sessions.json").read_text())
+	assert second[second.index("--resume") + 1] == third[third.index("--resume") + 1] == chat
+	assert reloaded.log.path == session.log.path
+	said = [row["content"][0]["text"] for row in rows(reloaded) if row["type"] == "assistant_message"]
+	assert said == ["one", "two", "three"]
 
 
 async def test_a_rewound_conversation_branches_claude_codes_session(make):
